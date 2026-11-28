@@ -3,7 +3,8 @@ const { chromium } = require('playwright');
 // 15 Aufgaben wird die Musterlösung geladen und wie von Hand bedient (Taster,
 // Not-Halt, Lichtgitter). Alle Bedingungen müssen erfüllt werden. Danach läuft
 // dieselbe Bedienung mit der Vorlage: Sie darf die Aufgabe nicht lösen.
-// Außerdem: Katalog im Lernzentrum, Suche, 3D-Link.
+// Außerdem: Katalog im Lernzentrum, Suche, 3D-Link, Präge- und Bohrstation frei im
+// Raum (…-raum, Raumlage pos3d, Werkstückhalterung, Knopf „Im Raum“, Brücke v19).
 //
 //   node pruefungen/uebungsanlagen-pruefung.js            alle
 //   node pruefungen/uebungsanlagen-pruefung.js rolltor    nur eine Anlage
@@ -149,6 +150,31 @@ async function bedienen(page, schritte, vorlage) {
     ok('Suche „rolltor“ findet die Übungsanlagen', /Übungsanlagen/.test(k.suche) && /Rolltor 3/.test(k.suche));
     ok('15 verschiedene Aufgaben, Hardware gesperrt, Vorlage ≠ Lösung', new Set(k.ids).size === 15 && k.gesperrt);
     ok('3D-Link zum Pneumatik-Raum mit Zustand', /virtuelle-werkstatt-raeume-pneumatik-raum\.html#state=.{40,}/.test(k.link));
+    // Frei im Raum (Christoph 28.11.2026): Präge- und Bohrstation mit Raumlage
+    const r = await page.evaluate(() => {
+      const U = window.Uebungsanlagen, aus = [];
+      ['praegestation', 'bohrstation'].forEach(a => [0, 1, 2].forEach(i => aus.push(U.aufgabe(a, i, true))));
+      const ohne = (o, objs) => (o.type === 'sensor_reed' && o.parentId) || o.type === 'pneumatic_zone' || (o.parentId && o.attachmentType === 'rod');
+      return {
+        ids: aus.map(t => t.id),
+        frei: aus.every(t => ['preset', 'solution'].every(k => t[k].factory.objects.every(o => ohne(o) || o.pos3d) && !t[k].factory.items.length)),
+        halter: aus.every(t => t.solution.factory.objects.filter(o => o.type === 'part_holder' && o.linkedVar === 'SENSOR_TEIL' && o.hasPart && o.locked).length === 1 &&
+          !t.solution.factory.objects.some(o => o.type === 'frame' || o.type === 'sensor_ind')),
+        gleich: aus.every((t, n) => { const b = U.aufgabe(n < 3 ? 'praegestation' : 'bohrstation', n % 3); return t.conditions.length === b.conditions.length && t.solution.code === b.solution.code; }),
+        ohneRaum: U.aufgabe('rolltor', 0, true).id,
+        knoepfe: (() => { openHub(); hubLaunch('uebungsanlagen'); return document.querySelectorAll('#hub-panel-uebungsanlagen [data-ua="raum"]').length; })(),
+        link: U.link3d('praegestation', 0, true) || '',
+        bruecke: window.valisBruecke.version >= 19 && typeof window.valisBruecke.teilEinlegen === 'function'
+      };
+    });
+    ok('Frei im Raum: 6 Aufgaben ua-…-raum', r.ids.join() === 'ua-praegestation-1-raum,ua-praegestation-2-raum,ua-praegestation-3-raum,ua-bohrstation-1-raum,ua-bohrstation-2-raum,ua-bohrstation-3-raum', r.ids.join());
+    ok('Frei im Raum: jedes Teil mit Raumlage, kein 2D-Werkstück', r.frei);
+    ok('Frei im Raum: Werkstückhalterung SENSOR_TEIL mit Teil statt Auflage und Sensor', r.halter);
+    ok('Frei im Raum: dieselben Bedingungen und Lösungen wie an der Wand', r.gleich);
+    ok('Anlage ohne Raum-Fassung bleibt an der Wand (Rolltor)', r.ohneRaum === 'ua-rolltor-1');
+    ok('Katalog: Knopf „Im Raum“ je Aufgabe (6)', r.knoepfe === 6, r.knoepfe);
+    ok('Raum-Link startet die Aufgabe im Pneumatik-Raum (#task=)', /virtuelle-werkstatt-raeume-pneumatik-raum\.html#task=.{40,}/.test(r.link));
+    ok('Brücke v19: teilEinlegen', r.bruecke);
     // Start aus dem Katalog: Aufgabe aktiv, SPS-Modus, Vorlage im Editor
     const st = await page.evaluate(async () => {
       openHub(); hubLaunch('uebungsanlagen'); await new Promise(r => setTimeout(r, 300));
@@ -164,15 +190,18 @@ async function bedienen(page, schritte, vorlage) {
   }
 
   // ---------- jede Musterlösung durchspielen ----------
+  // Raum-Fassungen (…-raum) mit derselben Bedienung: in VALIS allein zählt die 2D-Erfassung
+  SZ['ua-praegestation-1-raum'] = SZ['ua-praegestation-1'];
+  SZ['ua-bohrstation-1-raum'] = SZ['ua-bohrstation-1'];
   for (const id of Object.keys(SZ)) {
     if (filter.length && !filter.some(f => id.indexOf(f) !== -1)) continue;
-    const [, anlage, nr] = id.match(/^ua-(.+)-(\d)$/);
+    const [, anlage, nr, raum] = id.match(/^ua-(.+?)-(\d)(-raum)?$/);
     for (const vorlage of ohneVorlage ? [false] : [false, true]) {
      // Die Simulation läuft in Echtzeit; unter Last im Kopflos-Browser geht selten
      // ein Tastendruck verloren. Eine Musterlösung bekommt deshalb einen zweiten Versuch.
      for (let versuch = 1; versuch <= (vorlage ? 1 : 2); versuch++) {
       const page = await neueSeite();
-      await page.evaluate(([a, i]) => window.Uebungsanlagen.starten(a, i), [anlage, +nr - 1]);
+      await page.evaluate(([a, i, r]) => r ? window._startTask(window.Uebungsanlagen.aufgabe(a, i, true)) : window.Uebungsanlagen.starten(a, i), [anlage, +nr - 1, !!raum]);
       await page.waitForTimeout(1200);
       if (!vorlage) { await page.evaluate(() => window._taskLoadSolution()); await page.waitForTimeout(1200); }
       await page.evaluate(() => { window.valisBruecke.starten(); });

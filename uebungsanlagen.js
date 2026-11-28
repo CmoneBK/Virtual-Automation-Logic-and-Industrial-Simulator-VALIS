@@ -25,6 +25,8 @@
  *   rendern(el)             Katalog in el zeichnen
  *   rekorder()              Zustand des Rekorders (für Prüfungen)
  *   link3d(anlage, stufe)   Adresse der Musterlösung im 3D-Pneumatik-Raum
+ *   aufgabe(anlage, stufe, true) / link3d(anlage, stufe, true)   dieselbe Aufgabe an
+ *                           der Anlage frei im Raum (Präge- und Bohrstation, id …-raum)
  *
  * Prüfung: node pruefungen/uebungsanlagen-pruefung.js (spielt jede
  * Musterlösung durch und prüft, dass die Vorlage allein nicht reicht).
@@ -443,11 +445,50 @@
     if (m.z >= 1 && m.z <= 3 && steigt(R, 'REED_SPANNER_HINTEN')) m.fehler = true;   // gelöst, bevor der Präger oben ist
   }
 
+  /* ===================================================== Frei im Raum
+   * Präge- und Bohrstation gibt es auch frei im Raum der Virtuellen Werkstatt
+   * (Pneumatik-Raum, Christoph 28.11.2026): jedes Teil mit Raumlage pos3d
+   * (Meter und Grad im Raum der VALIS-Wand, um ORT herum), dort auf Ständern.
+   * Auflage und induktiver Sensor werden zur Werkstückhalterung (part_holder)
+   * mit eingelegtem Teil: Ein 2D-Werkstück gibt es im Raum nicht, die
+   * Halterung meldet SENSOR_TEIL, ein Klick (3D: Brücke teilEinlegen) nimmt
+   * das Teil heraus oder legt es ein. lage: id → [x, y, z, rz] relativ zu ORT,
+   * y über dem Boden; 'boden' steht auf dem Boden. */
+  var RAUM_ORT = { x: -2.2, z: 4.2 };
+  var RAUM_PNEU = {    /* Druckluftanschluss am Boden, Verteiler, Ventile; Drosseln davor */
+    o15: [-1.3, 0, -0.4, 0, 'boden'], o16: [-1.05, 1.0, -0.4], o17: [-0.8, 1.0, -0.4], o20: [-0.55, 1.0, -0.4],
+    o18: [-0.85, 1.0, -0.2], o19: [-0.73, 1.0, -0.2], o21: [-0.6, 1.0, -0.2], o22: [-0.48, 1.0, -0.2]
+  };
+  function raumLage(eigene) { var l = {}; [RAUM_PNEU, eigene].forEach(function (q) { for (var k in q) l[k] = q[k]; }); return l; }
+  var RAUM_HALTER = function () {
+    return { id: 'o28', type: 'part_holder', x: 290, y: 225, width: 80, height: 40, rotation: 0, useCollision: false, labelPinned: true,
+      linkedVar: 'SENSOR_TEIL', hasPart: true, centerOnly: false, vibAlways: false, vibProb: 0 };
+  };
+  var RAUM_PRAEG = {
+    ersetzt: ['o13', 'o28'], halter: RAUM_HALTER(),
+    lage: raumLage({
+      o28: [0, 0.9, 0], o11: [-0.444, 1.024, 0.125], o12: [0, 1.62, 0.11, -90],
+      o1: [-0.35, 1.0, 0.4], o29: [0.38, 1.0, 0.4],
+      o10: [-0.09, 1.0, 0.4], o8: [-0.02, 1.0, 0.4], o2: [0.05, 1.0, 0.4], o3: [0.12, 1.0, 0.4]
+    }),
+    beschreibung: 'Frei im Raum der Virtuellen Werkstatt (Pneumatik-Raum, links vor der VALIS-Wand), jedes Teil auf seinem Ständer. Der Spannzylinder -MM1 (waagerecht, 5/2-Wegeventil mit zwei Spulen) spannt das Messingschild in der Werkstückaufnahme. Darüber hängt der Prägezylinder -MM2 (5/3-Wegeventil mit Sperrmittelstellung – ohne Signal bleibt er stehen) mit dem Prägestempel. Reedkontakte an beiden Zylindern; die Werkstückaufnahme meldet das Teil (`SENSOR_TEIL`). Die beiden Taster der Zweihandbedienung stehen links und rechts, Not-Halt, Quittieren und die Leuchten am Bedienpanel davor. Verteiler und Ventile stehen links hinten, die Drosseln davor; die Druckluft kommt vom Anschluss am Boden. Zum Testen ohne Teil: Werkstückaufnahme anklicken (in 3D oder in VALIS), das nimmt das Teil heraus oder legt es wieder ein.'
+  };
+  var RAUM_BOHR = {
+    ersetzt: ['o13', 'o28'], halter: RAUM_HALTER(),
+    lage: raumLage({
+      o28: [0, 0.9, 0], o11: [-0.444, 1.024, 0.125], o12: [0, 1.78, 0.11, -90],
+      o1: [-0.12, 1.0, 0.4], o2: [-0.05, 1.0, 0.4], o3: [0.02, 1.0, 0.4], o4: [0.09, 1.0, 0.4],
+      o8: [-0.12, 1.08, 0.4], o9: [-0.05, 1.08, 0.4], o10: [0.02, 1.08, 0.4]
+    }),
+    beschreibung: 'Frei im Raum der Virtuellen Werkstatt (Pneumatik-Raum, links vor der VALIS-Wand), jedes Teil auf seinem Ständer. Der Spannzylinder -MM1 (waagerecht, 5/2-Wegeventil) spannt das Werkstück in der Werkstückaufnahme. Darüber hängt der Vorschubzylinder -MM2 (5/3-Wegeventil mit Sperrmittelstellung) mit der Bohrspindel und dem Bohrmotor `MOTOR_BOHREN`. Reedkontakte an beiden Zylindern; die Werkstückaufnahme meldet das Werkstück (`SENSOR_TEIL`). Bedienpanel davor: Start, Not-Halt, Quittieren, Schalter Dauerbetrieb; Leuchten Bereit, Automatik, Störung. Verteiler und Ventile stehen links hinten, die Drosseln davor; die Druckluft kommt vom Anschluss am Boden. Zum Testen ohne Werkstück: Werkstückaufnahme anklicken (in 3D oder in VALIS).'
+  };
+
   var PRAEGESTATION = {
     id: 'praegestation', titel: 'Prägestation', icon: '🔨', ansicht: 'side',
     kurz: 'Spannzylinder und Prägezylinder mit Zweihandbedienung: vom Tippbetrieb bis zur Schrittkette mit Not-Halt.',
     beschreibung: 'Seitenansicht. Der Spannzylinder -MM1 (waagerecht, 5/2-Wegeventil mit zwei Spulen) spannt das Messingschild auf der Auflage. Der Prägezylinder -MM2 (senkrecht, 5/3-Wegeventil mit Sperrmittelstellung – ohne Signal bleibt er stehen) trägt den Prägestempel. Reedkontakte an beiden Zylindern, `SENSOR_TEIL` meldet das Teil. Bedienung mit zwei Tastern (Zweihand), Not-Halt und Quittieren. Zum Testen ohne Teil: Rechtsklick auf das Teil → Block löschen.',
     hardware: PRAEG_HW,
+    raum: RAUM_PRAEG,
     zuordnung: [
       ['TASTER_LINKS', 'E0.0', 'taster', 'Schließer', 'Zweihand, linker Taster'],
       ['TASTER_RECHTS', 'E0.1', 'taster', 'Schließer', 'Zweihand, rechter Taster'],
@@ -576,6 +617,7 @@
     kurz: 'Spannen, Bohren, Lösen als Schrittkette – mit Anlauf- und Auslaufzeit, Dauerbetrieb und Not-Halt.',
     beschreibung: 'Seitenansicht. Der Spannzylinder -MM1 (waagerecht, 5/2-Wegeventil) spannt das Werkstück. Der Vorschubzylinder -MM2 (senkrecht, 5/3-Wegeventil mit Sperrmittelstellung) trägt die Bohrspindel mit dem Bohrmotor `MOTOR_BOHREN`. Reedkontakte an beiden Zylindern, `SENSOR_TEIL` meldet das Werkstück. Bedienfeld: Start, Not-Halt, Quittieren, Schalter Dauerbetrieb; Leuchten Bereit, Automatik, Störung.',
     hardware: BOHR_HW,
+    raum: RAUM_BOHR,
     zuordnung: [
       ['TASTER_START', 'E0.0', 'taster', 'Schließer', 'Zyklus starten'],
       ['NOT_HALT', 'E0.1', 'nothalt', 'Öffner', 'Not-Halt (1 = nicht betätigt)'],
@@ -788,9 +830,27 @@
     if (Array.isArray(h)) h = { objekte: h, verbindungen: [], items: [] };
     return h;
   }
-  function fabrik(a) {
+  function fabrik(a, imRaum) {
     var h = hw(a);
-    return { globalViewMode: a.ansicht, layers: [], pins: [], items: kopie(h.items || []), objects: kopie(h.objekte), pneuConnections: kopie(h.verbindungen || []), fluidPipeConnections: [], fluid: [], sand: [] };
+    var fac = { globalViewMode: a.ansicht, layers: [], pins: [], items: kopie(h.items || []), objects: kopie(h.objekte), pneuConnections: kopie(h.verbindungen || []), fluidPipeConnections: [], fluid: [], sand: [] };
+    if (imRaum && a.raum) raumStellen(fac, a.raum);
+    return fac;
+  }
+  /* Frei im Raum: Auflage und Sensor → Werkstückhalterung, Raumlage je Teil,
+     kein 2D-Werkstück. Reedkontakte bleiben an ihrem Zylinder, die
+     Pneumatik-Zone (2D) ohne Raumlage. */
+  function raumStellen(fac, r) {
+    var halter = kopie(r.halter); halter.locked = true;
+    var objs = fac.objects.filter(function (o) { return r.ersetzt.indexOf(o.id) < 0; });
+    objs.push(halter);
+    objs.forEach(function (o) {
+      var l = r.lage[o.id];
+      if (!l) return;
+      o.pos3d = { x: Math.round((RAUM_ORT.x + l[0]) * 1000) / 1000, y: l[1], z: Math.round((RAUM_ORT.z + l[2]) * 1000) / 1000,
+        rx: 0, ry: 0, rz: l[3] || 0, boden: l[4] === 'boden' };
+    });
+    fac.objects = objs;
+    fac.items = [];
   }
   function typen(a) { var t = {}; a.zuordnung.forEach(function (z) { t[z[0]] = z[2]; }); return t; }
   function adressen(a) { var t = {}; a.zuordnung.forEach(function (z) { t[z[0]] = z[1]; }); return t; }
@@ -799,21 +859,24 @@
       return '- `' + z[0] + '` %' + z[1] + (z[3] ? ', ' + z[3] : '') + ': ' + z[4];
     }).join('\n');
   }
-  function aufgabeId(a, stufe) { return 'ua-' + a.id + '-' + (stufe + 1); }
+  function aufgabeId(a, stufe, imRaum) { return 'ua-' + a.id + '-' + (stufe + 1) + (imRaum ? '-raum' : ''); }
 
-  function aufgabe(anlageId, stufe) {
+  /* imRaum: dieselbe Aufgabe an der Anlage frei im Raum (nur Anlagen mit raum) */
+  function aufgabe(anlageId, stufe, imRaum) {
     var a = typeof anlageId === 'string' ? anlageVon(anlageId) : anlageId;
     if (!a) return null;
+    imRaum = !!(imRaum && a.raum);
     var auf = a.aufgaben[stufe], st = STUFEN[stufe];
-    var id = aufgabeId(a, stufe);
+    var id = aufgabeId(a, stufe, imRaum);
     KRIT[id] = auf.kriterien.map(function (k) { return { label: k[0], f: k[1] }; });
-    var kopf = '## ' + a.titel + ' – ' + st.name + ': ' + auf.titel + '\n\n';
-    var text = kopf + auf.auftrag + '\n\n## Die Anlage\n' + a.beschreibung +
+    var kopf = '## ' + a.titel + (imRaum ? ' im Raum' : '') + ' – ' + st.name + ': ' + auf.titel + '\n\n';
+    var text = kopf + auf.auftrag + '\n\n## Die Anlage\n' + (imRaum ? a.raum.beschreibung : a.beschreibung) +
       '\n\nDie Hardware ist fertig aufgebaut und verdrahtet (gesperrt). Du schreibst nur das Programm im Code-Editor. Die Zuordnungsliste (📋 im Sim-Panel) zeigt alle Adressen.\n\n## Zuordnungsliste\n' + zuordnungText(a);
-    var t = typen(a), adr = adressen(a), fac = fabrik(a);
+    var t = typen(a), adr = adressen(a), fac = fabrik(a, imRaum);
+    if (imRaum) t.SENSOR_TEIL = 'sensor_opt';          // Werkstückhalterung mit optischem Sensor
     return {
       version: '1.0', type: 'valitask', rssr: 2, id: id,
-      name: a.titel + ' ' + (stufe + 1) + ' (' + st.name + '): ' + auf.titel,
+      name: a.titel + (imRaum ? ' im Raum ' : ' ') + (stufe + 1) + ' (' + st.name + '): ' + auf.titel,
       description: text,
       hint: auf.tipp,
       category: 'Übungsanlagen – ' + a.titel,
@@ -829,12 +892,12 @@
       }),
       preset: { code: auf.vorlage, types: kopie(t), addresses: kopie(adr), layout: 'grid-sim-top', factory: kopie(fac) },
       solution: { code: auf.loesung, types: kopie(t), addresses: kopie(adr), layout: 'grid-sim-top', factory: kopie(fac) },
-      uebungsanlage: { anlage: a.id, stufe: stufe }
+      uebungsanlage: { anlage: a.id, stufe: stufe, raum: imRaum }
     };
   }
   // Bedingungen gleich beim Laden anmelden: eine exportierte und wieder
   // importierte Aufgabe dieses Katalogs prüft so ebenfalls
-  ANLAGEN.forEach(function (a) { for (var i = 0; i < 3; i++) aufgabe(a, i); });
+  ANLAGEN.forEach(function (a) { for (var i = 0; i < 3; i++) { aufgabe(a, i); if (a.raum) aufgabe(a, i, true); } });
 
   function starten(anlageId, stufe) {
     var t = aufgabe(anlageId, stufe);
@@ -847,11 +910,14 @@
    * Musterlösung im Pneumatik-Raum der Virtuellen Werkstatt (t-bk.de). Läuft
    * VALIS dort unter /projekte/valis/, geht der Link relativ, sonst absolut. */
   var WERKSTATT = 'unterrichtsmaterial/werkzeuge/tools/virtuelle-werkstatt-raeume-pneumatik-raum.html';
-  function link3d(anlageId, stufe) {
-    var t = aufgabe(anlageId, stufe == null ? 2 : stufe);
+  /* imRaum: die Aufgabe selbst (#task=) an der Anlage frei im Raum; der Raum
+     startet sie in VALIS, sobald der Laptop verbunden ist */
+  function link3d(anlageId, stufe, imRaum) {
+    var t = aufgabe(anlageId, stufe == null ? 2 : stufe, imRaum);
     if (!t || !window.LZString) return null;
-    var daten = { rssr: 2, code: t.solution.code, factory: t.solution.factory, types: t.solution.types, addresses: t.solution.addresses, layout: t.solution.layout };
     var basis = /\/projekte\/valis\//.test(location.pathname) ? location.pathname.replace(/\/projekte\/valis\/.*$/, '/') : 'https://t-bk.de/';
+    if (t.uebungsanlage.raum) return basis + WERKSTATT + '#task=' + window.LZString.compressToEncodedURIComponent(JSON.stringify(t));
+    var daten = { rssr: 2, code: t.solution.code, factory: t.solution.factory, types: t.solution.types, addresses: t.solution.addresses, layout: t.solution.layout };
     return basis + WERKSTATT + '#state=' + window.LZString.compressToEncodedURIComponent(JSON.stringify(daten));
   }
 
@@ -916,7 +982,8 @@
         var st = STUFEN[i], id = aufgabeId(a, i);
         html += '<div class="ua-stufe"><span class="ua-badge" style="background:' + st.farbe + '">' + st.name + '</span>' +
           '<span class="ua-at">' + esc(auf.titel) + '</span>' + (gl[id] ? '<span class="ua-ok" title="Gelöst">✅</span>' : '') +
-          '<button class="ua-btn" data-ua="start" data-i="' + i + '">▶ Starten</button></div>';
+          '<button class="ua-btn" data-ua="start" data-i="' + i + '">▶ Starten</button>' +
+          (a.raum ? '<button class="ua-btn ua-zweit" data-ua="raum" data-i="' + i + '" title="Dieselbe Aufgabe an der Anlage frei im Raum der Virtuellen Werkstatt (Pneumatik-Raum)">🧊 Im Raum</button>' : '') + '</div>';
       });
       html += '<div class="ua-fuss"><button class="ua-btn ua-zweit" data-ua="zl">📋 Zuordnungsliste</button>' +
         '<button class="ua-btn ua-zweit" data-ua="3d" title="Die Anlage mit Musterlösung im Pneumatik-Raum der Virtuellen Werkstatt">🧊 In 3D</button>' +
@@ -935,6 +1002,7 @@
         else if (was === 'zl') b.querySelector('.ua-zl').classList.toggle('offen');
         else if (was === 'ml') { var ml = b.querySelector('.ua-ml'); if (ml) ml.classList.toggle('offen'); }
         else if (was === '3d') { var u = link3d(a.id, 2); if (u) window.open(u, '_blank', 'noopener'); }
+        else if (was === 'raum') { var ur = link3d(a.id, +btn.getAttribute('data-i'), true); if (ur) window.open(ur, '_blank', 'noopener'); }
       });
     });
   }

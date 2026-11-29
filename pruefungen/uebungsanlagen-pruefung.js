@@ -204,6 +204,14 @@ async function bedienen(page, schritte, vorlage) {
       await page.evaluate(([a, i, r]) => r ? window._startTask(window.Uebungsanlagen.aufgabe(a, i, true)) : window.Uebungsanlagen.starten(a, i), [anlage, +nr - 1, !!raum]);
       await page.waitForTimeout(1200);
       if (!vorlage) { await page.evaluate(() => window._taskLoadSolution()); await page.waitForTimeout(1200); }
+      // Die Wartungseinheit, die VALIS beim Laden einsetzt, steht im Raum neben der Leiste,
+      // nicht an der Wand (Christoph, 29.11.2026)
+      if (raum && versuch === 1) {
+        const w = await page.evaluate(() => { const F = (0, eval)('factoryObjects'); const we = window._pneuWartung2D(), mf = F.find(o => o.type === 'manifold');
+          return { we: !!we, p: we && we.pos3d, m: mf && mf.pos3d }; });
+        ok(id + (vorlage ? ' (Vorlage)' : '') + ': Wartungseinheit frei im Raum neben der Leiste',
+          w.we && w.p && w.m && Math.abs(w.p.y - w.m.y) < 0.01 && Math.abs(w.p.z - w.m.z) < 0.01 && w.p.x < w.m.x - 0.1 && w.p.x > w.m.x - 0.3, JSON.stringify(w));
+      }
       await page.evaluate(() => { window.valisBruecke.starten(); });
       await page.waitForTimeout(300);
       const labels = await page.evaluate(() => (0, eval)('activeTask').conditions.map(c => c.label));

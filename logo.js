@@ -33,6 +33,8 @@
  *          Dir = lo; ist CU fest 0: Cnt ← CD, Dir = hi; sonst Cnt ← Flanke CU
  *          ODER Flanke CD, Dir ← Flanke CD (Hinweis). R ← R (StartVal 0) oder
  *          R ← LD (StartVal = PV); R und LD zugleich gibt es nicht.
+ *   TAKTGEBER → Asynchroner Impulsgeber (En, Inv = lo, TH = T_EIN, TL = T_AUS):
+ *          Q beginnt mit TH, solange En = 1; En = 0 setzt Q auf 0.
  *   STROMSTOSS → Stromstoßrelais (Trg, R, S frei, Sel = RS): jede Flanke an Trg
  *          schaltet um, R hat Vorrang.
  *   SR   → Selbsthalterelais (Rücksetzen dominant, wie die LOGO!)
@@ -71,21 +73,21 @@
   const NAME = {
     AND: 'AND', OR: 'OR', NOT: 'NOT', ANDF: 'AND mit Flankenauswertung', NANDF: 'NAND mit Flankenauswertung',
     TON: 'Einschaltverzögerung', TOF: 'Ausschaltverzögerung', TONOF: 'Ein-/Ausschaltverzögerung', BSZ: 'Betriebsstundenzähler', TP: 'Flankengetriggertes Wischrelais',
-    CTU: 'Vor-/Rückwärtszähler', SHR: 'Selbsthalterelais', SSR: 'Stromstoßrelais',
+    CTU: 'Vor-/Rückwärtszähler', SHR: 'Selbsthalterelais', SSR: 'Stromstoßrelais', AIG: 'Asynchroner Impulsgeber',
     ASW: 'Analoger Schwellwertschalter', AKOMP: 'Analogkomparator',
     ARITH: 'Arithmetikanweisung', PI: 'PI-Regler'
   };
   const NAME_EN = {
     AND: 'AND', OR: 'OR', NOT: 'NOT', ANDF: 'AND with edge evaluation', NANDF: 'NAND with edge evaluation',
     TON: 'On-delay', TOF: 'Off-delay', TONOF: 'On-/Off-delay', BSZ: 'Hours counter', TP: 'Edge triggered wiping relay',
-    CTU: 'Up/down counter', SHR: 'Latching relay', SSR: 'Pulse relay',
+    CTU: 'Up/down counter', SHR: 'Latching relay', SSR: 'Pulse relay', AIG: 'Asynchronous pulse generator',
     ASW: 'Analog threshold trigger', AKOMP: 'Analog comparator',
     ARITH: 'Math instruction', PI: 'PI controller'
   };
   // Texte deutsch oder englisch (VALIS-Sprache beim Abbilden)
   const EN = () => window.currentLang === 'en';
   const L = (de, en) => (EN() ? en : de);
-  const SF = new Set(['TON', 'TOF', 'TONOF', 'BSZ', 'TP', 'CTU', 'SHR', 'SSR', 'ASW', 'AKOMP', 'ARITH', 'PI']);
+  const SF = new Set(['TON', 'TOF', 'TONOF', 'BSZ', 'TP', 'CTU', 'SHR', 'SSR', 'AIG', 'ASW', 'AKOMP', 'ARITH', 'PI']);
   const ID = /^[A-Za-zÄÖÜäöüß_][A-Za-z0-9_ÄÖÜäöüß]*$/;
   const ZAHL = /^-?\d+(?:[.,]\d+)?$/;
   const LS = 'valisLogoKlemmen';
@@ -421,6 +423,23 @@
         if (pv === 0) grund(L('Zähler mit Vorwahl 0: die LOGO! schaltet Q schon vor dem ersten Impuls.', 'Counter with preset 0: the LOGO! switches Q on before the first pulse.'), zeile, 'hinweis');
         ablegen(b); return platz;
       }
+      if (n.type === 'TAKTGEBER') {
+        // Taktgeber → Asynchroner Impulsgeber: solange En = 1, Q erst TH lang 1, dann TL lang 0
+        b = neuerBaustein('AIG', id, zeile);
+        const platz = { art: 'b', b };
+        memo.set(id, platz);
+        sfEingang(b, 'En', pin('IN') || ie[0]);
+        b.ein.push({ pin: 'Inv', ref: konst(false), neg: false });
+        const zeiten = [['TH', +n.pt || 0], ['TL', n.pt2 != null ? +n.pt2 : (+n.pt || 0)]].map(([nm, sek]) => {
+          const z = zeit(sek);
+          b.par.push({ n: nm, w: z.text });
+          if (!z.genau) grund(L('Zeit ' + nm + ' = ' + komma(sek) + ' s passt nicht genau in die Zeitbasis der LOGO! (' + z.text + ').', 'Time ' + nm + ' = ' + sek + ' s does not fit the LOGO! time base exactly (' + z.text + ').'), zeile, 'hinweis');
+          if (z.ausserhalb) grund(L('Zeit ' + nm + ' = ' + komma(sek) + ' s ist länger als 99:59 h.', 'Time ' + nm + ' = ' + sek + ' s is longer than 99:59 h.'), zeile, 'nicht');
+          return z.wert;
+        });
+        b.sek = zeiten[0]; b.sek2 = zeiten[1];
+        ablegen(b); return platz;
+      }
       if (n.type === 'STROMSTOSS') {
         // Stromstoßrelais: jede steigende Flanke an Trg schaltet um, R setzt zurück
         // und hat Vorrang (Sel = RS). Der Setzeingang S bleibt frei.
@@ -727,6 +746,14 @@
           if (bit(ein(b, 'R'))) st.q = false; else if (bit(ein(b, 'S'))) st.q = true;
           break;
         }
+        case 'AIG': {
+          // Asynchroner Impulsgeber: En = 1 → Q beginnt mit TH (1), dann TL (0), …; Inv kehrt Q um
+          if (bit(ein(b, 'En'))) {
+            if (!st.alt) { st.alt = true; st.q = true; st.ta = 0; }
+            else { st.ta += dtMs; const lim = Math.max(1, (st.q ? b.sek : b.sek2) * 1000); if (st.ta >= lim - 1e-6) { st.ta = Math.min(st.ta - lim, lim); st.q = !st.q; } }
+          } else { st.alt = false; st.q = false; st.ta = 0; }
+          break;
+        }
         case 'SSR': {
           const trg = bit(ein(b, 'Trg'));
           if (bit(ein(b, 'R'))) st.q = false; else if (trg && !st.alt) st.q = !st.q;
@@ -989,8 +1016,8 @@
     it.h = h;
     return it;
   }
-  const SF_TYP = new Set(['TON', 'TOF', 'TONOF', 'BSZ', 'TP', 'CTU', 'SHR', 'SSR', 'ASW', 'AKOMP', 'ARITH', 'PI']);
-  const SYMBOL = { AND: '&', OR: '≥1', NOT: '1', ANDF: '&↑', NANDF: '&↓', TON: '⊓→', TOF: '→⊓', TONOF: '→⊓→', BSZ: 'Σh', TP: '⊓', CTU: '+/−', SHR: 'RS', SSR: '⇅', ASW: 'A→', AKOMP: 'ΔA', ARITH: '+−×÷', PI: 'PI' };
+  const SF_TYP = new Set(['TON', 'TOF', 'TONOF', 'BSZ', 'TP', 'CTU', 'SHR', 'SSR', 'AIG', 'ASW', 'AKOMP', 'ARITH', 'PI']);
+  const SYMBOL = { AND: '&', OR: '≥1', NOT: '1', ANDF: '&↑', NANDF: '&↓', TON: '⊓→', TOF: '→⊓', TONOF: '→⊓→', BSZ: 'Σh', TP: '⊓', CTU: '+/−', SHR: 'RS', SSR: '⇅', AIG: '⊓⊓', ASW: 'A→', AKOMP: 'ΔA', ARITH: '+−×÷', PI: 'PI' };
   function breite(it) {
     if (it.kind !== 'box') return 0;
     let m = 0;
@@ -1167,7 +1194,7 @@
       case 'NOT': return !bits()[0];
       case 'CTU': if (b.ctd) return !(tm[b.src] && tm[b.src].q); return !!(tm[b.src] && tm[b.src].q); // CTD: Zähler-Q ist das Gegenteil
       case 'ANDF': case 'NANDF': return st[b.src] != null ? !!st[b.src] : !!(tm[b.src] && tm[b.src].q); // mit 300 ms Anzeige
-      case 'TON': case 'TOF': case 'TONOF': case 'BSZ': case 'TP': case 'SSR': return !!(tm[b.src] && tm[b.src].q);
+      case 'TON': case 'TOF': case 'TONOF': case 'BSZ': case 'TP': case 'SSR': case 'AIG': return !!(tm[b.src] && tm[b.src].q);
       case 'SHR': return !!st[b.src];
       case 'ASW': case 'AKOMP': {
         const x = (+ein('Ax') || 0) - (b.typ === 'AKOMP' ? (+ein('Ay') || 0) : 0);

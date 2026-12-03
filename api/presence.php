@@ -45,18 +45,37 @@ $st->execute([$envId, $kind, $uid]);
 $objId = $st->fetchColumn();
 if ($objId === false) fail('not_found', 404);
 
-db()->prepare(
-    'INSERT INTO presence (object_id, device, caret, caret_end, mx, my, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())
-     ON DUPLICATE KEY UPDATE caret = VALUES(caret), caret_end = VALUES(caret_end),
-                             mx = VALUES(mx), my = VALUES(my), updated_at = VALUES(updated_at)'
-)->execute([$objId, $dev, $caret, $cEnd, $mx, $my]);
+// Nur schreiben, wenn sich etwas bewegt hat oder der Eintrag aelter als 5 s
+// ist (die anderen zaehlen ihn 15 s lang). Wer still sitzt, schreibt so
+// alle 5 s statt jede Sekunde (12/2026).
+$st = db()->prepare(
+    'SELECT caret, caret_end, mx, my,
+            updated_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 5 SECOND) AS frisch
+     FROM presence WHERE object_id = ? AND device = ?'
+);
+$st->execute([$objId, $dev]);
+$alt = $st->fetch();
+$gleich = $alt
+    && (int)$alt['frisch'] === 1
+    && (int)$alt['caret'] === $caret && (int)$alt['caret_end'] === $cEnd
+    && ($alt['mx'] === null ? null : (int)$alt['mx']) === $mx
+    && ($alt['my'] === null ? null : (int)$alt['my']) === $my;
+if (!$gleich) {
+    db()->prepare(
+        'INSERT INTO presence (object_id, device, caret, caret_end, mx, my, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())
+         ON DUPLICATE KEY UPDATE caret = VALUES(caret), caret_end = VALUES(caret_end),
+                                 mx = VALUES(mx), my = VALUES(my), updated_at = VALUES(updated_at)'
+    )->execute([$objId, $dev, $caret, $cEnd, $mx, $my]);
+}
 
-// Verlassene Eintraege dieses Objekts entfernen - klein und billig, spart
-// einen eigenen Aufraeumlauf.
-db()->prepare(
-    'DELETE FROM presence WHERE object_id = ? AND updated_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 20 SECOND)'
-)->execute([$objId]);
+// Verlassene Eintraege dieses Objekts entfernen - nur bei jedem zehnten
+// Aufruf; die Abfrage unten nimmt ohnehin nur Frische, gc.php raeumt den Rest.
+if (random_int(1, 10) === 1) {
+    db()->prepare(
+        'DELETE FROM presence WHERE object_id = ? AND updated_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 20 SECOND)'
+    )->execute([$objId]);
+}
 
 $st = db()->prepare(
     'SELECT device, caret, caret_end, mx, my FROM presence

@@ -191,6 +191,10 @@ function require_env(): int {
     $st->execute([token_hash($m[1])]);
     $envId = $st->fetchColumn();
     if ($envId === false) fail('unauthorized', 403);
-    db()->prepare('UPDATE environments SET last_seen_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$envId]);
+    // Hoechstens einmal je Minute: Die Zeile zaehlt nur fuer "aktiv in 7/30
+    // Tagen" und das Aufraeumen. Vorher schrieb jede Anfrage (Live-Takt,
+    // Anwesenheit im Sekundentakt) hier auf die Platte (12/2026).
+    db()->prepare('UPDATE environments SET last_seen_at = UTC_TIMESTAMP()
+                   WHERE id = ? AND last_seen_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 MINUTE)')->execute([$envId]);
     return (int)$envId;
 }

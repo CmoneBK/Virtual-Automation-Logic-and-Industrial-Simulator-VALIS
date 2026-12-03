@@ -10471,3 +10471,32 @@ VALIS_EN.vorlagen({
 "⟦0⟧ seit dem letzten Einschalten ungerade oft gedrückt wurde und ⟦1⟧ nicht ausgeschaltet hat": "⟦0⟧ has been pressed an odd number of times since it was last switched on and ⟦1⟧ has not switched it off",
 "⟦0⟧ seit dem letzten Einschalten ungerade oft gedrückt wurde": "⟦0⟧ has been pressed an odd number of times since it was last switched on"
 });
+// Taktgeber TAKTGEBER (EN, T_EIN[, T_AUS]), LOGO!-Sonderfunktion Asynchroner Impulsgeber, in TIA aus zwei TON
+VALIS_EN.dazu({
+"Taktgeber": "Clock pulse generator",
+"Taktgeber (TAKTGEBER)": "Clock pulse generator (TAKTGEBER)",
+"Taktgeber (Blinkrelais)": "Clock pulse generator (flasher relay)",
+"Funktion Takt": "Function clock",
+"Blinkrelais": "Flasher relay",
+"Impulsgeber": "Pulse generator",
+"Asynchroner Impulsgeber": "Asynchronous pulse generator",
+"Blinken": "Flashing",
+"Blinklicht": "Flashing light",
+"Solange EN wahr ist, ist OUT abwechselnd T_EIN Sekunden wahr und T_AUS Sekunden falsch, und beginnt mit wahr. Fehlt T_AUS, ist es gleich T_EIN (gleichmäßiger Takt). Fällt EN ab, ist OUT falsch und der Takt beginnt beim nächsten Mal von vorn. Sonderfunktion der LOGO! (Asynchroner Impulsgeber); im TIA Portal baut man es aus zwei TON.": "While EN is true, OUT is alternately true for T_EIN seconds and false for T_AUS seconds, starting with true. If T_AUS is missing it equals T_EIN (even clock). When EN drops, OUT is false and the clock starts over next time. Special function of the LOGO! (asynchronous pulse generator); in the TIA Portal it is built from two TON.",
+"Solange die Freigabe anliegt, schaltet der Ausgang im Takt: erst die Einschaltzeit an, dann die Ausschaltzeit aus, immer im Wechsel. Typisch für Warnleuchten und Störmeldungen. <code>OUT := TAKTGEBER(EN, 1.0, 0.5)</code>, gleichmäßig mit nur einer Zeit: <code>TAKTGEBER(EN, 0.5)</code>. Sonderfunktion der LOGO! (Asynchroner Impulsgeber); als Bauteil: Blinkrelais bzw. Multifunktions-Zeitrelais mit der Funktion Taktgeber.": "While the enable is present, the output switches in a clock: first on for the on-time, then off for the off-time, alternating. Typical for warning lights and fault messages. <code>OUT := TAKTGEBER(EN, 1.0, 0.5)</code>, even with a single time: <code>TAKTGEBER(EN, 0.5)</code>. Special function of the LOGO! (asynchronous pulse generator); as a component: flasher relay or multifunction timer relay with the clock function.",
+"Taktgeber (Blinkrelais, Multifunktions-Zeitrelais Funktion Taktgeber): Solange der Strang Spannung hat, schalten seine Kontakte im Takt um, erst T_EIN an, dann T_AUS aus. Doppelklick: beide Zeiten (T_AUS leer = gleich T_EIN). Im Code: TAKTGEBER(Strang, T_EIN, T_AUS).": "Clock pulse generator (flasher relay, multifunction timer relay with clock function): while the path is energised, its contacts switch in a clock, first T_EIN on, then T_AUS off. Double click: both times (T_AUS empty = same as T_EIN). In code: TAKTGEBER(path, T_EIN, T_AUS).",
+"Falsche Anzahl an Argumenten für TAKTGEBER": "Wrong number of arguments for TAKTGEBER",
+"`TAKTGEBER` braucht das Freigabesignal EN und die Einschaltzeit T_EIN, dazu optional die Ausschaltzeit T_AUS (fehlt sie, ist der Takt symmetrisch). Beide Zeiten in Sekunden.": "`TAKTGEBER` needs the enable signal EN and the on-time T_EIN, plus optionally the off-time T_AUS (if missing, the clock is even). Both times in seconds.",
+"Schreibe `TAKTGEBER(EN, T_EIN)` oder `TAKTGEBER(EN, T_EIN, T_AUS)` — z.B. `BLINK := TAKTGEBER(STOERUNG, 0.5)`.": "Write `TAKTGEBER(EN, T_EIN)` or `TAKTGEBER(EN, T_EIN, T_AUS)` — e.g. `BLINK := TAKTGEBER(FAULT, 0.5)`.",
+"Zeit-Argument von TAKTGEBER ist keine gültige Zeit": "Time argument of TAKTGEBER is not a valid time",
+"Verwende einen Dezimalpunkt (`0.5`), kein Komma. Ohne Einheit gilt Sekunden; erlaubt sind auch `500ms`, `T#1s`.": "Use a decimal point (`0.5`), not a comma. Without a unit, seconds apply; `500ms`, `T#1s` are also allowed.",
+"zweite (Einschaltzeit)": "second (on-time)",
+"dritte (Ausschaltzeit)": "third (off-time)",
+"Einschaltzeit T_EIN [s] (Takt an)": "On-time T_EIN [s] (clock on)",
+"Ausschaltzeit T_AUS [s] (Takt aus, leer = wie T_EIN):": "Off-time T_AUS [s] (clock off, empty = same as T_EIN):",
+"Taktgeber: Am FESTO-Zeitrelais 162243 gibt es diese Funktion so nicht. Solange A1/A2 Spannung hat, schalten die Kontakte im Takt um: erst die Einschaltzeit lang an, dann die Ausschaltzeit lang aus (wie die Funktion „Taktgeber“ eines Multifunktions-Zeitrelais oder ein Blinkrelais).": "Clock pulse generator: The FESTO timer relay 162243 has no such function. While A1/A2 is energised, the contacts switch in a clock: first on for the on-time, then off for the off-time (like the clock function of a multifunction timer relay or a flasher relay)."
+});
+VALIS_EN.vorlagen({
+"⟦0⟧ aktiv ist und der Takt (⟦1⟧ an, ⟦2⟧ aus) gerade in der An-Phase ist": "⟦0⟧ is active and the clock (⟦1⟧ on, ⟦2⟧ off) is currently in its on phase",
+"Das ⟦0⟧ Argument von `TAKTGEBER` ist eine Zeit in Sekunden größer als 0, nicht `⟦1⟧`.": "The ⟦0⟧ argument of `TAKTGEBER` is a time in seconds greater than 0, not `⟦1⟧`."
+});

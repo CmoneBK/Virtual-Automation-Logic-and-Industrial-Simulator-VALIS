@@ -118,6 +118,21 @@ Klartext auf die Platte schreiben.
 * Der Zugangscode wird im Client **nur im Arbeitsspeicher** gehalten, nie
   persistiert. Im localStorage liegt allein das ablaufende Sitzungstoken.
 
+### Am persönlichen Login-Code von t-bk.de
+
+Auf t-bk.de (und nur dort: gleicher Ursprung wie das Material) laesst sich
+eine Umgebung an den persoenlichen Login-Code der Website haengen
+(„Meine Umgebung“ → Zugang → „Login-Code“, Christoph 08.12.2026). Dafuer
+stellt VALIS einen Geraete-Link aus (`devicelink`) und legt ihn ueber
+`/api/fortschritt.php` `action=valis` (Repo tbk-webseite) verschluesselt
+am Code ab - nie den Zugangscode. Wer im Browser mit dem Login-Code
+angemeldet ist, kommt bei genau einer verbundenen Umgebung still hinein;
+im Kasten „Mit deinem persoenlichen Login-Code“ geht es auf jedem Geraet
+mit Code (+ PIN). Meldet sich der Login-Code bewusst ab, endet die
+VALIS-Sitzung, die ueber ihn kam. „Alle anderen Geraete abmelden“ entwertet
+auch diese Verbindung; sie faellt beim naechsten Oeffnen vom Code. Auf
+GitHub Pages und eigenen Installationen bleibt das aus.
+
 **Ein Zugangs-Link ist ein Passwort, kein Freigabe-Link.** Wer ihn hat, kann
 alles aendern. Zum Weitergeben von Inhalten ist `share.php` vorgesehen
 (read-only, pro Objekt) - noch nicht gebaut. Ohne gesetzte PIN genuegt der Link

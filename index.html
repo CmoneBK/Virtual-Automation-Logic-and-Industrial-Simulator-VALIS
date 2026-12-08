@@ -78979,6 +78979,25 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
         function writeEnv(e) {
             try { e ? localStorage.setItem('valisCloudEnv', e) : localStorage.removeItem('valisCloudEnv'); } catch (_) {}
         }
+        /* Hat die Umgebung eine PIN? Nur gemerkt, damit sie beim Verbinden mit dem
+           persoenlichen Login-Code von t-bk.de nicht an einem Code ohne PIN landet. */
+        C.hasPin = function () { try { return localStorage.getItem('valisCloudHasPin') === '1'; } catch (_) { return false; } };
+        function writePin(p) {
+            try {
+                if (p === null || p === undefined) localStorage.removeItem('valisCloudHasPin');
+                else localStorage.setItem('valisCloudHasPin', p ? '1' : '0');
+            } catch (_) {}
+        }
+        C.writePin = writePin;
+        /* Kam die Sitzung ueber den persoenlichen Login-Code von t-bk.de, steht
+           hier dieser Code. Meldet sich der Code bewusst ab, geht VALIS mit. */
+        function vomCode(c) {
+            try { if (c) localStorage.setItem('valisCloudVomCode', c); else localStorage.removeItem('valisCloudVomCode'); } catch (_) {}
+        }
+        C.vomCode = function (c) {
+            if (arguments.length) { vomCode(c); return c; }
+            try { return localStorage.getItem('valisCloudVomCode') || ''; } catch (_) { return ''; }
+        };
         function writeTok(t) {
             try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch (_) {}
             C.token = t;
@@ -79018,18 +79037,18 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
         C.createEnvironment = function (pin, signupSecret) {
             return req('env.php', {
                 action: 'create', pin: pin || null, signup_secret: signupSecret || ''
-            }, false).then(function (j) { writeTok(j.token); writeEnv(j.env || ''); C.quota = j.quota; return j; });
+            }, false).then(function (j) { writeTok(j.token); writeEnv(j.env || ''); writePin(j.has_pin); vomCode(''); C.quota = j.quota; return j; });
         };
 
         C.login = function (code, pin) {
             return req('env.php', { action: 'login', code: code, pin: pin || '' }, false)
-                .then(function (j) { writeTok(j.token); writeEnv(j.env || ''); C.quota = j.quota; return j; });
+                .then(function (j) { writeTok(j.token); writeEnv(j.env || ''); writePin(j.has_pin); vomCode(''); C.quota = j.quota; return j; });
         };
 
         C.logout = function () {
             return req('env.php', { action: 'logout' })
                 .catch(function () {})
-                .then(function () { writeTok(null); writeEnv(''); });
+                .then(function () { writeTok(null); writeEnv(''); writePin(null); vomCode(''); });
         };
 
         C.isLoggedIn = function () { return !!(C.token || readTok()); };
@@ -79349,8 +79368,8 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
         /* ---- Anmelden / Anlegen ------------------------------------------ */
 
         function renderAuth() {
-            box.innerHTML =
-                '<div style="display:flex;gap:16px;flex-wrap:wrap;">'
+            box.innerHTML = (tbkDa() ? tbkAuthKasten() : '')
+              + '<div style="display:flex;gap:16px;flex-wrap:wrap;">'
               + '<div style="flex:1;min-width:260px;background:#252528;border:1px solid #3a3a3a;border-radius:6px;padding:14px;">'
               +   '<div style="font-weight:600;margin-bottom:8px;">Anmelden</div>'
               +   '<div style="font-size:11px;color:#9e9e9e;margin-bottom:8px;">Mit deinem Zugangscode.</div>'
@@ -79391,6 +79410,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
             };
             box.querySelector('#cl-lib2').onclick = renderLibrary;
             box.querySelector('#cl-red2').onclick = askRedeem;
+            tbkAuthBinden();
             box.querySelector('#cl-create').onclick = function () {
                 var pin = box.querySelector('#cl-newpin').value.trim();
                 if (pin && !/^\d{4,6}$/.test(pin)) { say('PIN muss 4-6 Ziffern haben.', '#ef9a9a'); return; }
@@ -79545,6 +79565,9 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                   +   grp('Zugang',
                           '<button id="cl-link" title="Diese Umgebung auf einem weiteren Gerät öffnen" '
                         +   'style="background:#455a64;' + BTN + '">&#128279; Zugangs-Link</button>'
+                        + (tbkDa() ? '<button id="cl-tbk" title="Diese Umgebung mit deinem persönlichen Login-Code von t-bk.de verbinden" '
+                        +   'style="background:#0277bd;' + BTN + '">&#128273; Login-Code'
+                        +   (C.vomCode() ? ' &#10003;' : '') + '</button>' : '')
                         + '<button id="cl-logout" style="background:#444;color:#ddd;border:none;'
                         +   'border-radius:4px;padding:7px 11px;cursor:pointer;font-size:12px;'
                         +   'white-space:nowrap;">Abmelden</button>')
@@ -79601,7 +79624,12 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                     };
                 });
                 box.querySelector('#cl-link').onclick = renderLink;
+                var tbkB = box.querySelector('#cl-tbk');
+                if (tbkB) tbkB.onclick = renderTbk;
                 box.querySelector('#cl-logout').onclick = function () {
+                    // Bewusst abgemeldet: nicht beim naechsten Laden still ueber den Login-Code zurueck.
+                    var vc = C.vomCode();
+                    if (vc) { try { localStorage.setItem('valisCloudCodeAus', vc); } catch (_) {} }
                     run(C.logout(), 'Abmelden …', function () { stopLive(); render(); });
                 };
                 Array.prototype.forEach.call(box.querySelectorAll('[data-load]'), function (b) {
@@ -82158,6 +82186,405 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
             box.querySelector('#lp-cancel').onclick = renderAuth;
         }
 
+        /* ---- Persoenlicher Login-Code von t-bk.de ---------------------------
+           (Christoph 08.12.2026) Wie Klassen und Lehrkraft-Schluessel laesst
+           sich auch eine VALIS-Umgebung an den persoenlichen Login-Code von
+           t-bk.de haengen. Wer dort angemeldet ist, kommt hier ohne Zugangscode
+           in seine Umgebung - auf jedem Geraet.
+
+           Gemerkt wird am Code NICHT der Zugangscode, sondern ein eigener
+           Geraete-Link der Umgebung (env.php action=devicelink, ein Jahr,
+           entwertet mit "Alle anderen Geraete abmelden"). Abgelegt wird er bei
+           t-bk.de (api/fortschritt.php action=valis), verschluesselt.
+
+           Die Anmeldung mit dem Login-Code teilt sich VALIS mit dem Material
+           (gleicher Ursprung): Code in localStorage tbk:stand-code, der
+           Sitzungsschluessel je Tab in sessionStorage tbk:sitzung, offene Tabs
+           geben ihn ueber den BroadcastChannel tbk:sitzung weiter
+           (assets/fortschritt.js im Material). Ohne t-bk.de (GitHub Pages,
+           eigene Installation) bleibt das alles aus. */
+        var TBK_API = '/api/fortschritt.php';
+        var TBK_CODE = 'tbk:stand-code', TBK_MITPIN = 'tbk:stand-pin', TBK_SITZUNG = 'tbk:sitzung';
+        var TBK_AUS = 'valisCloudCodeAus';   // bewusst abgemeldet: nicht wieder still anmelden
+        function tbkCode() {
+            try { var c = (localStorage.getItem(TBK_CODE) || '').toUpperCase(); return /^[A-Z0-9]{6}$/.test(c) ? c : ''; }
+            catch (_) { return ''; }
+        }
+        function tbkDa() {
+            return window.VALIS_TBK === true || /(^|\.)t-bk\.de$/i.test(location.hostname) || !!tbkCode();
+        }
+        function tbkMitPin() { try { return localStorage.getItem(TBK_MITPIN) !== '0'; } catch (_) { return true; } }
+        function tbkHier() {
+            var c = tbkCode();
+            if (!c) return null;
+            try {
+                var s = JSON.parse(sessionStorage.getItem(TBK_SITZUNG) || 'null');
+                if (s && s.code === c && s.schluessel) return s;
+            } catch (_) {}
+            return null;
+        }
+        var tbkKanal = null;
+        try { if (typeof BroadcastChannel === 'function') tbkKanal = new BroadcastChannel('tbk:sitzung'); } catch (_) { tbkKanal = null; }
+        var tbkWarten = [];
+        function tbkMerken(s, sagen) {
+            try { if (s) sessionStorage.setItem(TBK_SITZUNG, JSON.stringify(s)); else sessionStorage.removeItem(TBK_SITZUNG); } catch (_) {}
+            if (s && sagen && tbkKanal) { try { tbkKanal.postMessage({ art: 'da', code: s.code, schluessel: s.schluessel }); } catch (_) {} }
+        }
+        if (tbkKanal) tbkKanal.onmessage = function (e) {
+            var m = e.data || {}, c = tbkCode();
+            // "weg" kommt oft erst an, wenn der andere Tab den Code schon vergessen hat.
+            if (m.art === 'weg') {
+                try { var a = JSON.parse(sessionStorage.getItem(TBK_SITZUNG) || 'null'); if (a && a.code === m.code) tbkMerken(null, false); } catch (_) {}
+                codeWeg(m.code);
+                return;
+            }
+            if (!c || m.code !== c) return;
+            if (m.art === 'frage') {
+                var h = tbkHier();
+                if (h) { try { tbkKanal.postMessage({ art: 'da', code: h.code, schluessel: h.schluessel }); } catch (_) {} }
+            } else if (m.art === 'da' && typeof m.schluessel === 'string' && m.schluessel) {
+                if (!tbkHier()) tbkMerken({ code: c, schluessel: m.schluessel }, false);
+                var w = tbkWarten; tbkWarten = [];
+                w.forEach(function (f) { f(); });
+            }
+        };
+        /* Der Login-Code wurde bewusst abgemeldet (hier oder in einem anderen
+           Tab): Eine Sitzung, die ueber ihn kam, endet mit (wie Klassen und
+           Lehrkraft-Schluessel, Christoph 06.12.2026). */
+        function codeWeg(code) {
+            if (!C.isLoggedIn() || !C.vomCode() || C.vomCode() !== code) return;
+            C.logout().then(function () {
+                stopLive(); stopPolling(); refreshBadge();
+                if (modal && modal.style.display !== 'none') render();
+            });
+        }
+
+        function tbkRuf(daten) {
+            var k = [];
+            Object.keys(daten).forEach(function (n) {
+                if (daten[n] !== '' && daten[n] !== null && daten[n] !== undefined) {
+                    k.push(encodeURIComponent(n) + '=' + encodeURIComponent(daten[n]));
+                }
+            });
+            return fetch(location.origin + TBK_API, {
+                method: 'POST', cache: 'no-store', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: k.join('&')
+            }).then(function (r) {
+                return r.text().then(function (t) {
+                    var j = null;
+                    try { j = JSON.parse(t); } catch (_) { j = null; }
+                    if (j && j.ok) return j;
+                    var f = (j && j.fehler) || ({ 400: 'ungueltig', 403: 'unbekannt', 409: 'konflikt', 410: 'abgelaufen', 429: 'gesperrt', 503: 'nicht eingerichtet' })[r.status] || 'netz';
+                    var e = new Error(f); e.status = r.status; throw e;
+                });
+            });
+        }
+        /** Mit Code (+ PIN) bei t-bk.de anmelden - wie im Material. */
+        function tbkAnmelden(code, pin) {
+            code = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+            return tbkRuf({ action: 'anmelden', code: code, pin: pin || '' }).then(function (j) {
+                try {
+                    localStorage.setItem(TBK_CODE, code);
+                    localStorage.setItem(TBK_MITPIN, pin ? '1' : '0');
+                    localStorage.removeItem(TBK_AUS);
+                } catch (_) {}
+                var s = { code: code, schluessel: j.schluessel };
+                tbkMerken(s, true);
+                return s;
+            });
+        }
+        /** Sitzung des Login-Codes: aus diesem Tab, von einem offenen Tab, oder
+            still neu, wenn der Code keine PIN hat. null = braucht die PIN. */
+        function tbkSitzung() {
+            var h = tbkHier();
+            if (h) return Promise.resolve(h);
+            var c = tbkCode();
+            if (!c) return Promise.resolve(null);
+            return new Promise(function (fertig) {
+                var vorbei = false;
+                function ende() {
+                    if (vorbei) return;
+                    vorbei = true;
+                    var s = tbkHier();
+                    if (s) { fertig(s); return; }
+                    if (tbkMitPin()) { fertig(null); return; }
+                    tbkAnmelden(c, '').then(fertig, function () { fertig(null); });
+                }
+                if (tbkKanal) {
+                    tbkWarten.push(ende);
+                    try { tbkKanal.postMessage({ art: 'frage', code: c }); } catch (_) {}
+                    setTimeout(ende, 700);
+                } else ende();
+            });
+        }
+        /** Ruf mit Sitzung; ist sie abgelaufen, einmal neu holen. */
+        function tbkMitSitzung(daten) {
+            return tbkSitzung().then(function (s) {
+                if (!s) { var e = new Error('pin'); throw e; }
+                daten.schluessel = s.schluessel;
+                return tbkRuf(daten).catch(function (e) {
+                    if (e.message !== 'abgelaufen') throw e;
+                    tbkMerken(null, false);
+                    return tbkSitzung().then(function (s2) {
+                        if (!s2) throw new Error('pin');
+                        daten.schluessel = s2.schluessel;
+                        return tbkRuf(daten);
+                    });
+                });
+            });
+        }
+        function tbkListe() {
+            return tbkMitSitzung({ action: 'valis' }).then(function (j) { return j.valis || []; });
+        }
+        function tbkLoesen(env) {
+            return tbkMitSitzung({ action: 'valis', setzen: '1', env: env, token: '' });
+        }
+        var TBK_TEXT = {
+            pin: 'Bitte die PIN deines persönlichen Login-Codes eingeben.',
+            unbekannt: 'Login-Code oder PIN stimmt nicht.',
+            gesperrt: 'Zu viele Fehlversuche. Bitte später erneut versuchen.',
+            'ohne pin': 'Diese Umgebung hat eine PIN. Verbinden geht nur, wenn auch dein persönlicher Login-Code eine PIN hat.',
+            voll: 'An deinem persönlichen Login-Code hängen schon fünf Umgebungen. Löse erst eine.',
+            'nicht eingerichtet': 'Auf dem Server fehlt noch die Tabelle dafür.',
+            abgelaufen: 'Die Anmeldung mit dem Login-Code ist abgelaufen. Bitte neu anmelden.',
+            netz: 't-bk.de antwortet nicht.'
+        };
+        function tbkText(e) { var m = (e && e.message) || 'netz'; return TBK_TEXT[m] || ('Fehler: ' + m); }
+
+        /** Eine am Code gemerkte Umgebung oeffnen (Geraete-Link einloesen). */
+        function tbkOeffnen(v, code) {
+            ensureModal();   // afterAdopt() zeichnet in den (ggf. verborgenen) Kasten
+            return C.redeemDeviceLink(v.token).then(function (j) {
+                C.adoptToken(j.token, j.env || v.env);
+                C.writePin(!!v.mit_pin);
+                C.vomCode(code);
+                try { localStorage.removeItem(TBK_AUS); } catch (_) {}
+                afterAdopt();
+                return j;
+            }, function (e) {
+                // Link entwertet (Umgebung geloescht, "Alle anderen Geraete
+                // abmelden"): dann haengt er auch nicht mehr am Code.
+                if (e && (e.status === 404 || e.message === 'not_found')) tbkLoesen(v.env).catch(function () {});
+                throw e;
+            });
+        }
+
+        function tbkFeld(id, ph, extra) {
+            return '<input id="' + id + '" placeholder="' + ph + '" autocomplete="off" spellcheck="false" ' + (extra || '')
+                 + 'style="width:100%;box-sizing:border-box;margin-top:8px;background:#1b1b1e;color:#fff;border:1px solid #555;'
+                 + 'border-radius:4px;padding:8px;font-size:13px;">';
+        }
+        function tbkKnopf(id, text, farbe) {
+            return '<button id="' + id + '" style="width:100%;margin-top:10px;background:' + farbe + ';color:#fff;border:none;'
+                 + 'border-radius:4px;padding:9px;cursor:pointer;font-size:13px;">' + text + '</button>';
+        }
+
+        /** Kasten oben in "Anmelden": mit dem persoenlichen Login-Code. */
+        function tbkAuthKasten(frei) {
+            var c = frei ? '' : tbkCode();
+            return '<div id="cl-tbk-box" style="background:#1d2b36;border:1px solid #2f5d7c;border-radius:6px;padding:14px;margin-bottom:16px;">'
+                 + '<div style="font-weight:600;margin-bottom:6px;">Mit deinem persönlichen Login-Code</div>'
+                 + '<div style="font-size:11px;color:#9e9e9e;line-height:1.5;">Der Code von t-bk.de, mit dem du auch im Material '
+                 +   'angemeldet bist. Hast du dort eine VALIS-Umgebung verbunden, brauchst du keinen Zugangscode.</div>'
+                 + (c ? '<div style="margin-top:8px;font-size:12px;">Login-Code <b style="font-family:monospace;letter-spacing:1px;">'
+                         + esc(c) + '</b> <a href="#" id="cl-tbk-anders" style="color:#64b5f6;font-size:11px;margin-left:6px;">anderer Code</a></div>'
+                      : tbkFeld('cl-tbk-code', 'Persönlicher Login-Code (6 Zeichen)', 'maxlength="6" '))
+                 + '<div id="cl-tbk-pinzeile"' + (c && !tbkMitPin() ? ' hidden' : '') + '>'
+                 +   tbkFeld('cl-tbk-pin', 'PIN (falls gesetzt)', 'type="password" inputmode="numeric" maxlength="4" ')
+                 + '</div>'
+                 + tbkKnopf('cl-tbk-los', 'Mit Login-Code anmelden', '#0277bd')
+                 + '<div id="cl-tbk-liste"></div>'
+                 + '</div>';
+        }
+        function tbkAuthBinden() {
+            var k = box.querySelector('#cl-tbk-box');
+            if (!k) return;
+            var anders = k.querySelector('#cl-tbk-anders');
+            if (anders) anders.onclick = function (ev) {
+                ev.preventDefault();
+                k.outerHTML = tbkAuthKasten(true);
+                tbkAuthBinden();
+            };
+            k.querySelector('#cl-tbk-los').onclick = function () {
+                var feld = k.querySelector('#cl-tbk-code');
+                var code = feld ? feld.value.toUpperCase().replace(/[^A-Z0-9]/g, '') : tbkCode();
+                var pin = (k.querySelector('#cl-tbk-pin') || {}).value || '';
+                if (!/^[A-Z0-9]{6}$/.test(code)) { say('Der persönliche Login-Code hat 6 Zeichen.', '#ef9a9a'); return; }
+                var weg = (!feld && !pin) ? tbkSitzung() : tbkAnmelden(code, pin);
+                run(weg.then(function (s) {
+                    if (!s) throw new Error('pin');
+                    return tbkListe();
+                }), 'Anmelden …', function (liste) { tbkAuswahl(k.querySelector('#cl-tbk-liste'), liste, code); },
+                function (e) {
+                    say(tbkText(e), '#ef9a9a');
+                    if (e && e.message === 'pin') { var z = k.querySelector('#cl-tbk-pinzeile'); if (z) z.hidden = false; }
+                    return true;
+                });
+            };
+        }
+        /** Nach der Anmeldung: eine Umgebung gleich oeffnen, mehrere zur Wahl. */
+        function tbkAuswahl(ziel, liste, code) {
+            if (!ziel) return;
+            if (!liste.length) {
+                ziel.innerHTML = '<div style="margin-top:10px;font-size:12px;line-height:1.5;color:#ffcc80;">'
+                    + 'An deinem persönlichen Login-Code hängt noch keine VALIS-Umgebung. Melde dich unten einmal mit dem '
+                    + 'Zugangscode an (oder lege eine Umgebung an) und verbinde sie dann unter <b>Zugang &rarr; Login-Code</b>.</div>';
+                say('');
+                return;
+            }
+            if (liste.length === 1) { run(tbkOeffnen(liste[0], code), 'Öffne Umgebung …', null, tbkFehlerOeffnen); return; }
+            ziel.innerHTML = '<div style="margin-top:10px;font-size:12px;">Welche Umgebung?</div>'
+                + liste.map(function (v, i) {
+                    return '<button data-tbk-env="' + i + '" style="display:block;width:100%;margin-top:6px;background:#263238;'
+                         + 'color:#fff;border:1px solid #455a64;border-radius:4px;padding:8px;cursor:pointer;font-size:12px;text-align:left;">'
+                         + esc(v.name || 'VALIS-Umgebung') + ' <span style="color:#777;font-family:monospace;font-size:10px;">'
+                         + esc(v.env.slice(0, 6)) + '</span></button>';
+                }).join('');
+            say('');
+            Array.prototype.forEach.call(ziel.querySelectorAll('[data-tbk-env]'), function (b) {
+                b.onclick = function () {
+                    run(tbkOeffnen(liste[+b.getAttribute('data-tbk-env')], code), 'Öffne Umgebung …', null, tbkFehlerOeffnen);
+                };
+            });
+        }
+        function tbkFehlerOeffnen(e) {
+            if (e && (e.status === 404 || e.message === 'not_found')) {
+                say('Diese Verbindung gilt nicht mehr (Umgebung gelöscht oder alle Geräte abgemeldet). Sie wurde entfernt.', '#ef9a9a');
+                return true;
+            }
+            return false;
+        }
+
+        /** Unter "Zugang": diese Umgebung an den Login-Code haengen oder loesen. */
+        function renderTbk() {
+            box.innerHTML = '<div style="color:#9e9e9e;font-size:12px;">Lade …</div>';
+            var code = tbkCode();
+            var hier = C.envRef();
+            function zurueck() {
+                return '<button id="tbk-back" style="margin-top:14px;background:#3a3a3a;color:#ccc;border:none;border-radius:4px;'
+                     + 'padding:9px 14px;cursor:pointer;font-size:12px;">Zur&uuml;ck</button>';
+            }
+            function erklaerung() {
+                return '<div style="font-size:12px;line-height:1.6;color:#cfd8dc;margin-bottom:12px;">'
+                     + 'Verbindest du diese Umgebung mit deinem <b>persönlichen Login-Code</b> von t-bk.de, kommst du '
+                     + 'überall, wo du mit diesem Code angemeldet bist, ohne Zugangscode hierher &ndash; auf jedem Gerät. '
+                     + 'Gespeichert wird nicht dein Zugangscode, sondern ein eigener Zugangs-Link (ein Jahr gültig). '
+                     + '&bdquo;Alle anderen Geräte abmelden&ldquo; entwertet ihn. Meldest du den Login-Code bewusst ab, '
+                     + 'endet auch die Anmeldung hier.</div>';
+            }
+            function anmeldeKasten(text) {
+                box.innerHTML = erklaerung()
+                    + '<div style="background:#252528;border:1px solid #3a3a3a;border-radius:6px;padding:14px;">'
+                    + '<div style="font-size:12px;margin-bottom:4px;">' + text + '</div>'
+                    + (code ? '<div style="font-size:12px;">Login-Code <b style="font-family:monospace;">' + esc(code) + '</b></div>'
+                            : tbkFeld('tbk-code', 'Persönlicher Login-Code (6 Zeichen)', 'maxlength="6" '))
+                    + tbkFeld('tbk-pin', 'PIN (falls gesetzt)', 'type="password" inputmode="numeric" maxlength="4" ')
+                    + tbkKnopf('tbk-an', 'Mit Login-Code anmelden', '#0277bd')
+                    + '</div>' + zurueck();
+                box.querySelector('#tbk-back').onclick = render;
+                box.querySelector('#tbk-an').onclick = function () {
+                    var f = box.querySelector('#tbk-code');
+                    var c = f ? f.value.toUpperCase().replace(/[^A-Z0-9]/g, '') : code;
+                    if (!/^[A-Z0-9]{6}$/.test(c)) { say('Der persönliche Login-Code hat 6 Zeichen.', '#ef9a9a'); return; }
+                    run(tbkAnmelden(c, box.querySelector('#tbk-pin').value), 'Anmelden …', function () { renderTbk(); },
+                        function (e) { say(tbkText(e), '#ef9a9a'); return true; });
+                };
+            }
+            tbkSitzung().then(function (s) {
+                if (!s) {
+                    anmeldeKasten(code ? 'Bitte melde dich einmal mit deinem persönlichen Login-Code an (PIN, falls gesetzt).'
+                                       : 'In diesem Browser ist noch kein persönlicher Login-Code angemeldet.');
+                    return null;
+                }
+                code = s.code;
+                return tbkListe().then(function (liste) {
+                    var dabei = liste.some(function (v) { return v.env === hier; });
+                    var zeilen = liste.map(function (v) {
+                        var ist = v.env === hier;
+                        return '<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid #3a3a3a;font-size:12px;">'
+                             + '<span style="flex:1;">' + esc(v.name || 'VALIS-Umgebung')
+                             + (ist ? ' <span style="background:#2e7d32;color:#fff;border-radius:3px;padding:1px 5px;font-size:9px;">DIESE</span>' : '')
+                             + (v.mit_pin ? ' <span style="color:#9e9e9e;font-size:10px;">mit PIN</span>' : '')
+                             + '</span>'
+                             + (ist ? '' : '<button data-tbk-zu="' + esc(v.env) + '" style="background:#1565c0;color:#fff;border:none;'
+                                   + 'border-radius:3px;padding:5px 10px;cursor:pointer;font-size:11px;">Wechseln</button>')
+                             + '<button data-tbk-los="' + esc(v.env) + '" style="background:#5d2b2b;color:#fff;border:none;'
+                             +   'border-radius:3px;padding:5px 10px;cursor:pointer;font-size:11px;">L&ouml;sen</button></div>';
+                    }).join('');
+                    box.innerHTML = erklaerung()
+                        + '<div style="background:#1d2b36;border:1px solid #2f5d7c;border-radius:6px;padding:10px 12px;font-size:12px;margin-bottom:12px;">'
+                        +   'Angemeldet mit deinem persönlichen Login-Code <b style="font-family:monospace;">' + esc(code) + '</b>.</div>'
+                        + (dabei
+                            ? '<div style="font-size:12px;color:#a5d6a7;margin-bottom:10px;">&#10003; Diese Umgebung ist mit deinem Login-Code verbunden.</div>'
+                            : '<div style="background:#252528;border:1px solid #3a3a3a;border-radius:6px;padding:12px;margin-bottom:12px;">'
+                              + '<div style="font-size:12px;">Name für diese Umgebung (nur für dich):</div>'
+                              + tbkFeld('tbk-name', 'z. B. Meine Übungen', 'maxlength="60" value="Meine VALIS-Umgebung" ')
+                              + tbkKnopf('tbk-dran', '&#43; An meinen Login-Code', '#2e7d32')
+                              + '</div>')
+                        + (zeilen ? '<div style="font-size:11px;color:#9e9e9e;margin-bottom:2px;">Am Login-Code:</div>' + zeilen : '')
+                        + zurueck();
+                    box.querySelector('#tbk-back').onclick = render;
+                    var dran = box.querySelector('#tbk-dran');
+                    if (dran) dran.onclick = function () {
+                        var name = box.querySelector('#tbk-name').value.trim();
+                        run(C.deviceLink().then(function (j) {
+                            return tbkMitSitzung({ action: 'valis', setzen: '1', env: j.env || hier, token: j.token,
+                                                   name: name, mit_pin: C.hasPin() ? '1' : '0' });
+                        }), 'Verbinde …', function () {
+                            C.vomCode(code);
+                            say('Mit deinem persönlichen Login-Code verbunden.', '#8bc34a');
+                            renderTbk();
+                        }, function (e) { say(tbkText(e), '#ef9a9a'); return true; });
+                    };
+                    Array.prototype.forEach.call(box.querySelectorAll('[data-tbk-los]'), function (b) {
+                        b.onclick = function () {
+                            var env = b.getAttribute('data-tbk-los');
+                            run(tbkLoesen(env), 'Löse …', function () {
+                                if (env === hier) C.vomCode('');
+                                renderTbk();
+                            }, function (e) { say(tbkText(e), '#ef9a9a'); return true; });
+                        };
+                    });
+                    Array.prototype.forEach.call(box.querySelectorAll('[data-tbk-zu]'), function (b) {
+                        b.onclick = function () {
+                            var v = liste.filter(function (x) { return x.env === b.getAttribute('data-tbk-zu'); })[0];
+                            if (!v) return;
+                            stopLive();
+                            run(tbkOeffnen(v, code), 'Wechsle …', null, tbkFehlerOeffnen);
+                        };
+                    });
+                });
+            }).catch(function (e) {
+                if (e && e.message === 'pin') { anmeldeKasten('Bitte gib die PIN deines persönlichen Login-Codes ein.'); return; }
+                box.innerHTML = '<div style="color:#ef9a9a;font-size:12px;">' + esc(tbkText(e)) + '</div>' + zurueck();
+                box.querySelector('#tbk-back').onclick = render;
+            });
+        }
+
+        /** Beim Start: still mit dem Login-Code anmelden, wenn genau eine
+            Umgebung daran haengt und dieser Browser angemeldet ist. Und eine
+            Sitzung beenden, deren Login-Code nicht mehr da ist (bewusst
+            abgemeldet, oder jemand anderes hat sich angemeldet). */
+        function tbkStart() {
+            if (!tbkDa()) return;
+            var c = tbkCode();
+            if (C.isLoggedIn()) {
+                if (C.vomCode() && C.vomCode() !== c) {
+                    C.logout().then(function () { stopLive(); stopPolling(); refreshBadge(); });
+                }
+                return;
+            }
+            if (!c) return;
+            try { if (localStorage.getItem(TBK_AUS) === c) return; } catch (_) {}
+            tbkSitzung().then(function (s) {
+                if (!s || C.isLoggedIn()) return null;
+                return tbkListe().then(function (liste) {
+                    if (liste.length !== 1 || C.isLoggedIn()) return;
+                    return tbkOeffnen(liste[0], s.code);
+                });
+            }).catch(function () { /* still: dann eben von Hand */ });
+        }
+
         /* ---- Hilfsmittel -------------------------------------------------- */
 
         function run(promise, msg, ok, onErr) {
@@ -82203,6 +82630,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
             if (!d) return;
             open();
             box.innerHTML = '<div style="color:#9e9e9e;font-size:12px;">Anmeldung läuft …</div>';
+            C.vomCode('');
             C.redeemDeviceLink(d.token).then(function (j) {
                 C.adoptToken(j.token, j.env || d.env);
                 afterAdopt();
@@ -82280,7 +82708,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
             if (linkDevice) { useDeviceLink(); return; }
             if (linkShare) { open(); renderShared(linkShare); return; }
             if (linkClass) { open(); renderRedeem(linkClass); return; }
-            if (!linkLogin) return;
+            if (!linkLogin) { tbkStart(); return; }
             open();
             if (linkLogin.hasPin) { renderLinkPin(linkLogin.code); return; }
             // Ohne bekanntes PIN-Kennzeichen einmal ohne PIN versuchen; schlaegt das

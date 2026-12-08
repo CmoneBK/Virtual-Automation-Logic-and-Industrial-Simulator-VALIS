@@ -10500,3 +10500,32 @@ VALIS_EN.vorlagen({
 "⟦0⟧ aktiv ist und der Takt (⟦1⟧ an, ⟦2⟧ aus) gerade in der An-Phase ist": "⟦0⟧ is active and the clock (⟦1⟧ on, ⟦2⟧ off) is currently in its on phase",
 "Das ⟦0⟧ Argument von `TAKTGEBER` ist eine Zeit in Sekunden größer als 0, nicht `⟦1⟧`.": "The ⟦0⟧ argument of `TAKTGEBER` is a time in seconds greater than 0, not `⟦1⟧`."
 });
+VALIS_EN.dazu({
+"Mit deinem persönlichen Login-Code": "With your personal login code",
+"Der Code von t-bk.de, mit dem du auch im Material angemeldet bist. Hast du dort eine VALIS-Umgebung verbunden, brauchst du keinen Zugangscode.": "The t-bk.de code you also use to sign in to the material. If you have linked a VALIS environment to it, you do not need an access code.",
+"Mit Login-Code anmelden": "Sign in with login code",
+"anderer Code": "other code",
+"Login-Code": "Login code",
+"Welche Umgebung?": "Which environment?",
+"Wechseln": "Switch",
+"Lösen": "Unlink",
+"DIESE": "THIS ONE",
+"mit PIN": "with PIN",
+"Am Login-Code:": "Linked to the login code:",
+"Name für diese Umgebung (nur für dich):": "Name for this environment (only for you):",
+"+ An meinen Login-Code": "+ Link to my login code",
+"✓ Diese Umgebung ist mit deinem Login-Code verbunden.": "✓ This environment is linked to your login code.",
+"Diese Umgebung mit deinem persönlichen Login-Code von t-bk.de verbinden": "Link this environment to your personal t-bk.de login code",
+"Bitte melde dich einmal mit deinem persönlichen Login-Code an (PIN, falls gesetzt).": "Please sign in once with your personal login code (PIN, if set).",
+"In diesem Browser ist noch kein persönlicher Login-Code angemeldet.": "No personal login code is signed in in this browser yet.",
+"Bitte gib die PIN deines persönlichen Login-Codes ein.": "Please enter the PIN of your personal login code.",
+"Bitte die PIN deines persönlichen Login-Codes eingeben.": "Please enter the PIN of your personal login code.",
+"Login-Code oder PIN stimmt nicht.": "Login code or PIN is wrong.",
+"Mit deinem persönlichen Login-Code verbunden.": "Linked to your personal login code.",
+"Der persönliche Login-Code hat 6 Zeichen.": "The personal login code has 6 characters.",
+"Diese Umgebung hat eine PIN. Verbinden geht nur, wenn auch dein persönlicher Login-Code eine PIN hat.": "This environment has a PIN. It can only be linked if your personal login code has a PIN too.",
+"An deinem persönlichen Login-Code hängen schon fünf Umgebungen. Löse erst eine.": "Five environments are already linked to your personal login code. Unlink one first.",
+"Diese Verbindung gilt nicht mehr (Umgebung gelöscht oder alle Geräte abgemeldet). Sie wurde entfernt.": "This link is no longer valid (environment deleted or all devices signed out). It has been removed.",
+"Persönlicher Login-Code (6 Zeichen)": "Personal login code (6 characters)",
+"Meine VALIS-Umgebung": "My VALIS environment"
+});

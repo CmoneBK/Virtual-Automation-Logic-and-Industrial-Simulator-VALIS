@@ -6,10 +6,38 @@
 (function () {
   const EN = window.VALIS_EN; if (!EN) return;
   const V = '([A-Za-z0-9_.ÄÖÜäöüß¬]+)';
+  // Argument eines Bausteins: Name oder kurze Klammer wie (A und B)
+  const VP = '(\\([^()]*\\)|[A-Za-z0-9_.ÄÖÜäöüß¬]+)';
   const DOM = { setzdominant: 'set-dominant', 'rücksetzdominant': 'reset-dominant' };
   const ROLLE = { 'SET-Eingang': 'SET input', 'RESET-Eingang': 'RESET input', 'Ausgang': 'output' };
   const VGL = { 'gleich': 'equal to', 'ungleich': 'not equal to', 'kleiner als': 'less than', 'größer als': 'greater than', 'kleiner oder gleich': 'less than or equal to', 'größer oder gleich': 'greater than or equal to' };
   const R = [
+    // ── Hinweise hinter dem Satz (Merker, GRAFCET) ──
+    [/ \(\* heißt hier UND, \+ heißt ODER, wie im GRAFCET\.\)/g, ' (* means AND here, + means OR, as in GRAFCET.)'],
+    [/ Das Ergebnis des Bausteins steht im Merker (\S+); (\S+) folgt ihm \((.+?)\)\./, ' The result of the block is stored in the marker $1; $2 follows it ($3).'],
+    [/ (\S+) ist der Flankenmerker: Er hält den Zustand von (.+?) aus dem letzten Zyklus \(wie der Operand M_BIT von P_TRIG\/N_TRIG im TIA Portal\)\./, ' $1 is the edge memory bit: it holds the state of $2 from the last cycle (like the M_BIT operand of P_TRIG/N_TRIG in the TIA Portal).'],
+    [/ Gespeichert wird im Merker (\S+), (\S+) folgt ihm\./, ' It is stored in the marker $1, $2 follows it.'],
+    [/ (\S+) ist dabei selbst der Speicher \(kein eigener Merker\)\./, ' $1 itself is the memory (no marker of its own).'],
+    [/ Der Speicher dieses Glieds heißt (\S+) \(statt (\S+)\)\./, ' The memory of this element is called $1 (instead of $2).'],
+    [/ Der Speicher (\S+) heißt ab hier (\S+) \(Merker\); im ganzen Programm steht \2 für \1\./g, ' From here on the memory $1 is called $2 (marker); throughout the program $2 stands for $1.'],
+    // ── Speicher-Kurzform X := SR(…, …) ──
+    [/^(\S+) ist ein Speicher \((SR|RS)-Glied, (rücksetzdominant|setzdominant)\): \1 wird eingeschaltet, wenn (.+?), und ausgeschaltet, wenn (.+?)\. Sind beide zugleich erfüllt, gewinnt das (Ausschalten|Einschalten); sonst behält \1 seinen Zustand\./, (m, x, k, d, s, r, g) => x + ' is a memory (' + k + ' element, ' + DOM[d] + '): ' + x + ' is switched on if ' + s + ', and switched off if ' + r + '. If both hold at the same time, switching ' + (g === 'Ausschalten' ? 'off' : 'on') + ' wins; otherwise ' + x + ' keeps its state.'],
+    // ── INPUT ──
+    [/^(.+?) wird als Eingang angelegt \(INPUT\), auch wenn noch keine Zeile ihn liest\. So steht er schon im Sim-Panel und in der Zuordnungsliste\./, '$1 is created as an input (INPUT), even if no line reads it yet. So it already appears in the sim panel and in the assignment list.'],
+    [/^(.+?) werden als Eingänge angelegt \(INPUT\), auch wenn noch keine Zeile sie liest\. So stehen sie schon im Sim-Panel und in der Zuordnungsliste\./, '$1 are created as inputs (INPUT), even if no line reads them yet. So they already appear in the sim panel and in the assignment list.'],
+    // ── Bausteine hinter „Weitere“ und Zählerausgänge ──
+    [new RegExp(VP + ' seit mindestens (\\S+) ununterbrochen aktiv war und danach noch nicht länger als (\\S+) inaktiv ist', 'g'), '$1 has been active continuously for at least $2 and has not been inactive for longer than $3 since'],
+    [new RegExp(VP + ' gerade \\(in diesem Zyklus\\) von 0 auf 1 gewechselt hat', 'g'), '$1 has just (in this cycle) changed from 0 to 1'],
+    [new RegExp(VP + ' gerade \\(in diesem Zyklus\\) von 1 auf 0 gewechselt hat', 'g'), '$1 has just (in this cycle) changed from 1 to 0'],
+    [new RegExp(VP + ' seit dem letzten Einschalten ungerade oft gedrückt wurde und ' + VP + ' nicht ausgeschaltet hat', 'g'), '$1 has been pressed an odd number of times since it was last switched on and $2 has not switched it off'],
+    [new RegExp(VP + ' seit dem letzten Einschalten ungerade oft gedrückt wurde', 'g'), '$1 has been pressed an odd number of times since it was last switched on'],
+    [new RegExp(VP + ' insgesamt \\(auch mit Pausen\\) mindestens (\\S+) aktiv war, seit ' + VP + ' zuletzt zurückgesetzt hat', 'g'), '$1 has been active for at least $2 in total (pauses included) since $3 last reset it'],
+    [new RegExp(VP + ' aktiv ist und der Takt \\((\\S+) an, (\\S+) aus\\) gerade in der An-Phase ist', 'g'), '$1 is active and the clock ($2 on, $3 off) is currently in its on phase'],
+    [new RegExp(VP + ' seit dem letzten Laden durch ' + VP + ' mindestens (\\S+)-mal aktiv geworden ist \\(oder noch nie geladen wurde\\)', 'g'), '$1 has become active at least $3 times since the last load by $2 (or has never been loaded)'],
+    [new RegExp(VP + ' mindestens (\\S+)-mal öfter aktiv geworden ist als ' + VP + ' \\(Zählerstand ab (\\S+); ' + VP + ' setzt auf 0, ' + VP + ' lädt (\\S+)\\)', 'g'), '$1 has become active at least $2 times more often than $3 (count from $4; $5 resets it to 0, $6 loads $7)'],
+    [/der Zähler (\S+) auf 0 oder darunter steht \((\S+) = Ausgang QD\)/g, 'the counter $1 is at 0 or below ($2 = output QD)'],
+    [/der Ausgang Q des Bausteins (\S+) 1 liefert/g, 'the output Q of the block $1 delivers 1'],
+    [/^Wenn (.+?), verzweigt die Kette (?:von (\S+) )?gleichzeitig nach (.+?) \(parallele Verzweigung: die Zweige laufen ab hier nebeneinander\)\./, (m, b, von, nach) => 'If ' + b + ', the sequence branches ' + (von ? 'from ' + von + ' ' : '') + 'simultaneously to ' + nach + ' (parallel branch: from here on the branches run side by side).'],
     // ── Schrittkette (DSL) ──
     [/^Beginn der Schrittkette (\S+)\. Bis END folgen Schritte \(STEP\) mit ihren Aktionen und Übergängen \(TRANS\)\. Es ist immer genau ein Schritt aktiv; /, 'Start of the step sequence $1. Until END follow steps (STEP) with their actions and transitions (TRANS). Exactly one step is always active; '],
     [/ ist der Anfangsschritt\./, ' is the initial step.'],
@@ -19,7 +47,7 @@
     [/\. Die Aktionen darunter wirken nur, solange dieser Schritt aktiv ist\./, '. The actions below only take effect while this step is active.'],
     [/^Schritt (\S+)/, 'Step $1'],
     [/^Übergänge aus Schritt (.+?): Ist eine der folgenden Bedingungen erfüllt, wird (.+?) verlassen und der Zielschritt aktiv\./, 'Transitions from step $1: if one of the following conditions is met, $2 is left and the target step becomes active.'],
-    [/^Wenn (.+?), wechselt die Kette (?:von (\S+) )?nach (.+)\.$/, (m, b, von, nach) => 'If ' + b + ', the sequence changes ' + (von ? 'from ' + von + ' ' : '') + 'to ' + nach + '.'],
+    [/^Wenn (.+?), wechselt die Kette (?:von (\S+) )?nach (.+?)\.(?= |$)/, (m, b, von, nach) => 'If ' + b + ', the sequence changes ' + (von ? 'from ' + von + ' ' : '') + 'to ' + nach + '.'],
     [/^Verriegelung von (.+?): Die C-Aktionen wirken nur, solange (.+)\. Der Schritt selbst bleibt trotzdem aktiv\./, 'Interlock of $1: the C actions only take effect as long as $2. The step itself still stays active.'],
     [/^Überwachung von (.+?): Wenn (.+), gilt das als Fehler; die Übergänge sind gesperrt und die Kette bleibt stehen\./, 'Supervision of $1: if $2, this counts as a fault; the transitions are blocked and the sequence stops.'],
     [/ \(Hier ist die Variable negiert gebunden\.\)/, ' (Here the variable is bound negated.)'],
@@ -69,10 +97,10 @@
     // ── Bedingungen ──
     [/\bder (SET|RESET)-Eingang (S|R) des (SR|RS)-Gliedes Nr\. (\d+)/g, 'the $1 input $2 of $3 element no. $4'],
     [/\bder Ausgang Q des (SR|RS)-Gliedes Nr\. (\d+)/g, 'the output Q of $1 element no. $2'],
-    [new RegExp(V + ' seit mindestens (\\S+) ununterbrochen aktiv war', 'g'), '$1 has been active continuously for at least $2'],
-    [new RegExp(V + ' aktuell aktiv ist oder vor weniger als (\\S+) zuletzt aktiv war', 'g'), '$1 is currently active or was last active less than $2 ago'],
+    [new RegExp(VP + ' seit mindestens (\\S+) ununterbrochen aktiv war', 'g'), '$1 has been active continuously for at least $2'],
+    [new RegExp(VP + ' aktuell aktiv ist oder vor weniger als (\\S+) zuletzt aktiv war', 'g'), '$1 is currently active or was last active less than $2 ago'],
     [/\bein (\S+)-langer Impuls \(ausgelöst durch ([^)]+)\) gerade läuft/g, 'a $1 pulse (triggered by $2) is currently running'],
-    [new RegExp(V + ' bereits (\\S+)-mal aktiv geworden ist \\(Reset durch ([^)]+)\\)', 'g'), '$1 has already become active $2 times (reset by $3)'],
+    [new RegExp(VP + ' bereits (\\S+)-mal aktiv geworden ist \\(Reset durch ([^)]+)\\)', 'g'), '$1 has already become active $2 times (reset by $3)'],
     [/(Schritt \S+|the step) seit mindestens (\S+) s aktiv ist/g, (m, s, t) => s.replace(/^Schritt/, 'step') + ' has been active for at least ' + t + ' s'],
     [/\(Schritt S(\d+) der Schrittkette\) aktiv ist/g, '(step S$1 of the step sequence) is active'],
     [/\((Ausgang|SET-Eingang|RESET-Eingang) des (SR|RS)-Gliedes (\d+)\) aktiv ist/g, (m, r, k, n) => '(' + ROLLE[r] + ' of ' + k + ' element ' + n + ') is active'],

@@ -10527,5 +10527,17 @@ VALIS_EN.dazu({
 "An deinem persönlichen Login-Code hängen schon fünf Umgebungen. Löse erst eine.": "Five environments are already linked to your personal login code. Unlink one first.",
 "Diese Verbindung gilt nicht mehr (Umgebung gelöscht oder alle Geräte abgemeldet). Sie wurde entfernt.": "This link is no longer valid (environment deleted or all devices signed out). It has been removed.",
 "Persönlicher Login-Code (6 Zeichen)": "Personal login code (6 characters)",
-"Meine VALIS-Umgebung": "My VALIS environment"
+"Meine VALIS-Umgebung": "My VALIS environment",
+"Benannter Merker („; NAME“)": "Named marker (“; NAME”)",
+"Hinter dem Semikolon in der Klammer steht der Name eines Merkers. Beim SR- und RS-Glied ist er der Speicher selbst, bei Zeiten und Zählern hält er das Ergebnis des Bausteins, bei R_TRIG und F_TRIG ist er der Flankenmerker (alter Zustand von CLK, wie M_BIT bei P_TRIG/N_TRIG im TIA Portal). Ohne „; NAME“ gibt es keinen eigenen Merker.": "After the semicolon inside the brackets comes the name of a marker. For the SR and RS element it is the memory itself, for timers and counters it holds the result of the block, for R_TRIG and F_TRIG it is the edge memory bit (old state of CLK, like M_BIT of P_TRIG/N_TRIG in the TIA Portal). Without “; NAME” there is no marker of its own.",
+"Eingang anlegen (INPUT)": "Create an input (INPUT)",
+"Legt NAME als Eingang an, auch wenn noch keine Zeile ihn liest. So steht er schon im Sim-Panel und in der Zuordnungsliste.": "Creates NAME as an input, even if no line reads it yet. So it already appears in the sim panel and in the assignment list.",
+"UND und ODER als * und + (GRAFCET)": "AND and OR as * and + (GRAFCET)",
+"Wie in GRAFCET (IEC 60848) und in der Norm-Ansicht der Schrittkette heißt * UND und + ODER. Das gilt in Übergängen, INTERLOCK und SUPERVISION einer Schrittkette und in Zeilen, die * oder + mit &&, || oder ¬ mischen. Steht eine Zahl, ein Vergleich oder ein Baustein in der Zeile, rechnet VALIS wie gewohnt.": "As in GRAFCET (IEC 60848) and in the standard view of the step sequence, * means AND and + means OR. This applies in transitions, INTERLOCK and SUPERVISION of a step sequence and in lines that mix * or + with &&, || or ¬. If the line contains a number, a comparison or a block, VALIS calculates as usual.",
+"Weitere Ausgänge von Bausteinen": "Further outputs of blocks",
+".q liest den Ausgang Q eines Bausteins in einer Rechnung oder einem Vergleich. Ein Vor-/Rückwärtszähler Z := CTUD(…) hat zwei weitere Ausgänge: Z_QD ist wahr, wenn der Zählerstand 0 oder kleiner ist, Z_CV ist der Zählerstand.": ".q reads the output Q of a block in a calculation or comparison. An up/down counter Z := CTUD(…) has two further outputs: Z_QD is true when the count is 0 or less, Z_CV is the count."
+});
+VALIS_EN.vorlagen({
+"Handanwahl von Schritt ⟦0⟧ (im Handbetrieb mit S_ON/S_OFF schalten)": "Manual selection of step ⟦0⟧ (switch with S_ON/S_OFF in manual mode)",
+"Meldung: Schritt ⟦0⟧ ist aktiv": "Message: step ⟦0⟧ is active"
 });

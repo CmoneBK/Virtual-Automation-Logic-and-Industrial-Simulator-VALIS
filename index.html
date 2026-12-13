@@ -19004,7 +19004,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 '&':'&&', 'AND':'&&', 'UND':'&&', '∧':'&&',
                 '|':'||', 'OR':'||', 'ODER':'||', '∨':'||', 'V':'||',
                 '!':'¬', 'NOT':'¬', 'NICHT':'¬',
-                '=':':=', '<-':':=', 'IST':':=', 'GLEICH':':='
+                '=':':=', '<-':':=', 'IST':':=', 'IS':':=', 'GLEICH':':=', '^':'&&', '*':'GRAFCET', '+':'GRAFCET'
             };
             if (aliases[t]) return g[aliases[t]];
             if (aliases[upper]) return g[aliases[upper]];
@@ -19299,6 +19299,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 if (c === '|') { tokens.push({t:'OR', v:'||'}); i++; continue; }
                 if (c === '∧') { tokens.push({t:'AND', v:'&&'}); i++; continue; }
                 if (c === '∨') { tokens.push({t:'OR', v:'||'}); i++; continue; }
+                if (c === '^') { tokens.push({t:'AND', v:'&&'}); i++; continue; }
                 if (c === '¬' || c === '!') { tokens.push({t:'NOT', v:'¬'}); i++; continue; }
                 if (c === '(') { tokens.push({t:'LP'}); i++; continue; }
                 if (c === ')') { tokens.push({t:'RP'}); i++; continue; }
@@ -19318,9 +19319,9 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                     const w = line.substring(i, j);
                     const u = w.toUpperCase();
                     if (u === 'AND' || u === 'UND') tokens.push({t:'AND', v:'&&'});
-                    else if (u === 'OR' || u === 'ODER') tokens.push({t:'OR', v:'||'});
+                    else if (u === 'OR' || u === 'ODER' || w === 'v') tokens.push({t:'OR', v:'||'});
                     else if (u === 'NOT' || u === 'NICHT') tokens.push({t:'NOT', v:'¬'});
-                    else if (u === 'IST' || u === 'GLEICH') tokens.push({t:'ASSIGN', v:':='});
+                    else if (u === 'IST' || u === 'IS' || u === 'GLEICH') tokens.push({t:'ASSIGN', v:':='});
                     else if (u === 'TRUE') tokens.push({t:'CONST', v:'TRUE'});
                     else if (u === 'FALSE') tokens.push({t:'CONST', v:'FALSE'});
                     else if (u === 'TON' || u === 'TOF' || u === 'TONOF' || u === 'TAKTGEBER' || u === 'R_TRIG' || u === 'F_TRIG' || u === 'TONR' || u === 'STROMSTOSS' || u === 'TP' || u === 'CTU' || u === 'CTD' || u === 'CTUD') tokens.push({t:'FUNC', v: u});
@@ -19444,7 +19445,8 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 case 'CTUD': {
                     const runter = a[1] ? _argSimple(a[1]) : '?';
                     const pv = a[4] ? ((a[4].type === 'NUM') ? a[4].val : _argSimple(a[4])) : '?';
-                    return arg0 + ' mindestens ' + pv + '-mal öfter aktiv geworden ist als ' + runter + ' (Zählerstand ab ' + pv + ')'; // EN-Vorlage mit ⟦3⟧ = Vorwahl
+                    const rs = a[2] ? _argSimple(a[2]) : '?', ld = a[3] ? _argSimple(a[3]) : '?';
+                    return arg0 + ' mindestens ' + pv + '-mal öfter aktiv geworden ist als ' + runter + ' (Zählerstand ab ' + pv + '; ' + rs + ' setzt auf 0, ' + ld + ' lädt ' + pv + ')';
                 }
                 case 'CTD': {
                     const lad = a[1] ? _argSimple(a[1]) : '?';
@@ -19565,6 +19567,13 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
             const _boolExplain = window._explainLine;
             const NUM_FN = { MIN: 1, MAX: 1, ABS: 1, ROUND: 1, FLOOR: 1, CEIL: 1 };
             let hatKette = false;
+            // Zähler aus `Z := CTUD(…)` im Programm: deren Ausgänge Z_QD und Z_CV
+            // (entstehen in _expandCtudAusgaenge) erklärt der Erklärmodus mit.
+            let ctudNamen = new Set();
+            function ctudAusgang(v) {
+                const m = String(v || '').match(/^(.+)_(QD|CV)$/i);
+                return m && ctudNamen.has(m[1].toUpperCase()) ? { zaehler: m[1], art: m[2].toUpperCase() } : null;
+            }
             const fmtZahl = (s) => String(s).replace('.', ',');
 
             function tokens(src) {
@@ -19644,7 +19653,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                     case 'fn': return !!NUM_FN[n.n] || n.n === 'PID' || n.n === 'ZUSTAND';
                     case 'par': return istZahl(n.x);
                     case '?': return istZahl(n.a) || istZahl(n.b);
-                    case 'id': { const t = (typeof componentTypes !== 'undefined' && componentTypes[n.v]) || ''; return /\.(cv|et|pv)$/i.test(n.v) || t === 'analog_in' || t === 'analog_out'; }
+                    case 'id': { const t = (typeof componentTypes !== 'undefined' && componentTypes[n.v]) || ''; const c = ctudAusgang(n.v); return /\.(cv|et|pv)$/i.test(n.v) || !!(c && c.art === 'CV') || t === 'analog_in' || t === 'analog_out'; }
                 }
                 return false;
             }
@@ -19654,7 +19663,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 switch (n.k) {
                     case 'num': case 'ar': case 'neg': case 'cmp': case '?': case 'after': return true;
                     case 'fn': return !!NUM_FN[n.n] || n.n === 'PID' || n.n === 'ZUSTAND' || n.n === 'ZWEIPUNKT';
-                    case 'id': return /\./.test(n.v) || istZahl(n);
+                    case 'id': return /\./.test(n.v) || istZahl(n) || !!ctudAusgang(n.v);
                     case 'par': case 'not': return brauchtNeu(n.x);
                     case '||': case '&&': return brauchtNeu(n.l) || brauchtNeu(n.r);
                 }
@@ -19663,6 +19672,8 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
             const VGL = { '==': 'gleich', '!=': 'ungleich', '<': 'kleiner als', '>': 'größer als', '<=': 'kleiner oder gleich', '>=': 'größer oder gleich' };
             const RECH = { '+': 'plus', '-': 'minus', '*': 'mal', '/': 'geteilt durch' };
             function name(v) {
+                const c = ctudAusgang(v);
+                if (c && c.art === 'CV') return 'Zählerstand von ' + c.zaehler;
                 const m = String(v).match(/^(.+)\.(cv|et|pv)$/i);
                 if (!m) return v;
                 const p = m[2].toLowerCase();
@@ -19707,7 +19718,11 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 if (!n) return '?';
                 switch (n.k) {
                     case 'id': {
-                        if (istZahl(n)) return name(n.v) + ' ungleich 0 ist';
+                        if (istZahl(n)) return artikel(name(n.v)) + ' ungleich 0 ist';
+                        const cq = ctudAusgang(n.v);
+                        if (cq) return 'der Zähler ' + cq.zaehler + ' auf 0 oder darunter steht (' + n.v + ' = Ausgang QD)';
+                        const bq = /^(.+)\.q$/i.exec(n.v);
+                        if (bq) return 'der Ausgang Q des Bausteins ' + bq[1] + ' 1 liefert';
                         const ff = /^([SRQ])(\d+)(?:_(SR|RS))?$/i.exec(n.v);
                         if (ff && hatKette && ff[1].toUpperCase() === 'Q' && !ff[3]) return n.v + ' (Schritt S' + ff[2] + ' der Schrittkette) aktiv ist';
                         if (ff) return n.v + ' (' + (ff[1].toUpperCase() === 'Q' ? 'Ausgang' : ff[1].toUpperCase() === 'S' ? 'SET-Eingang' : 'RESET-Eingang') + ' des ' + ((ff[3] || '').toUpperCase() === 'RS' ? 'RS' : 'SR') + '-Gliedes ' + ff[2] + ') aktiv ist';
@@ -19846,7 +19861,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 let start = -1;
                 for (let i = idx; i >= 0; i--) {
                     const z = ohne(zeilen[i]);
-                    if (/^END$/i.test(z) && i !== idx) return null;
+                    if (/^END(?:\s+[A-Za-z_][A-Za-z0-9_]*)?$/i.test(z) && i !== idx) return null;
                     if (/^SCHRITTKETTE\b/i.test(z)) { start = i; break; }
                 }
                 if (start < 0) return null;
@@ -19861,7 +19876,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                         else if (/^TRANS\s*:?$/i.test(z)) bereich = 'trans';
                         else if (/^CONTROL\s*:?$/i.test(z)) bereich = 'control';
                     }
-                    if (/^END$/i.test(z)) break;
+                    if (/^END(?:\s+[A-Za-z_][A-Za-z0-9_]*)?$/i.test(z)) break;
                 }
                 return { kette, schritt, bereich, schritte, erster };
             }
@@ -19895,30 +19910,36 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 const sName = (s) => s + (k.schritte[s] ? ' (' + k.schritte[s] + ')' : '');
                 let m;
                 if ((m = z.match(/^SCHRITTKETTE\s+([^\s:]+)/i))) return 'Beginn der Schrittkette ' + m[1] + '. Bis END folgen Schritte (STEP) mit ihren Aktionen und Übergängen (TRANS). Es ist immer genau ein Schritt aktiv; ' + (k.erster ? sName(k.erster) + ' ist der Anfangsschritt.' : 'der erste STEP ist der Anfangsschritt.');
-                if (/^END$/i.test(z)) return 'Ende der Schrittkette ' + k.kette + '.';
+                if (/^END(?:\s+[A-Za-z_][A-Za-z0-9_]*)?$/i.test(z)) return 'Ende der Schrittkette ' + k.kette + '.';
                 if (/^CONTROL\s*:?$/i.test(z)) return 'CONTROL-Block: verbindet Variablen mit den Bedien-Eingängen und Meldungen der Kette (Grundstellung, Betriebsart, Quittieren, Anzeigen).';
                 if ((m = z.match(/^STEP\s+([A-Za-z0-9_]+)\s*(?:\(([^)]*)\))?/i))) {
                     return 'Schritt ' + m[1] + (m[2] ? ' „' + m[2] + '“' : '') + (m[1] === k.erster ? ' (Anfangsschritt, aktiv nach dem Start)' : '') + '. Die Aktionen darunter wirken nur, solange dieser Schritt aktiv ist.';
                 }
                 if (/^TRANS\s*:?$/i.test(z)) return 'Übergänge aus Schritt ' + (k.schritt ? sName(k.schritt) : '?') + ': Ist eine der folgenden Bedingungen erfüllt, wird ' + (k.schritt || 'der Schritt') + ' verlassen und der Zielschritt aktiv.';
-                if ((m = z.match(/^(.*?)->\s*([A-Za-z0-9_]+)\s*$/))) {
-                    const ast = parse(m[1]);
+                if ((m = z.match(/^(.*?)->\s*(?:([A-Za-z0-9_]+)|\[\s*([A-Za-z0-9_]+(?:\s*,\s*[A-Za-z0-9_]+)+)\s*\])\s*$/))) {
+                    const g = grafcet(m[1]);
+                    const ast = parse(g.text);
                     let b = ast ? bed(ast, k.schritt) : m[1].trim();
                     if (ast && ast.k === '||' && k.schritt) b = '(' + b + ')';
-                    return 'Wenn ' + (k.schritt ? sName(k.schritt) + ' aktiv ist und ' : '') + b + ', wechselt die Kette ' + (k.schritt ? 'von ' + k.schritt + ' ' : '') + 'nach ' + sName(m[2]) + '.';
+                    const wenn = 'Wenn ' + (k.schritt ? sName(k.schritt) + ' aktiv ist und ' : '') + b;
+                    if (m[3]) {
+                        const ziele = m[3].split(/\s*,\s*/).map(sName);
+                        return wenn + ', verzweigt die Kette ' + (k.schritt ? 'von ' + k.schritt + ' ' : '') + 'gleichzeitig nach ' + ziele.slice(0, -1).join(', ') + ' und ' + ziele[ziele.length - 1] + ' (parallele Verzweigung: die Zweige laufen ab hier nebeneinander).' + g.hinweis;
+                    }
+                    return wenn + ', wechselt die Kette ' + (k.schritt ? 'von ' + k.schritt + ' ' : '') + 'nach ' + sName(m[2]) + '.' + g.hinweis;
                 }
                 if ((m = z.match(/^INTERLOCK\s*:\s*(.+)$/i))) {
-                    const ast = parse(m[1]);
-                    return 'Verriegelung von ' + (k.schritt || 'diesem Schritt') + ': Die C-Aktionen wirken nur, solange ' + (ast ? bed(ast, k.schritt) : m[1]) + '. Der Schritt selbst bleibt trotzdem aktiv.';
+                    const g = grafcet(m[1]), ast = parse(g.text);
+                    return 'Verriegelung von ' + (k.schritt || 'diesem Schritt') + ': Die C-Aktionen wirken nur, solange ' + (ast ? bed(ast, k.schritt) : m[1]) + '. Der Schritt selbst bleibt trotzdem aktiv.' + g.hinweis;
                 }
                 if ((m = z.match(/^SUPERVISION\s*:\s*(.+)$/i))) {
-                    const ast = parse(m[1]);
-                    return 'Überwachung von ' + (k.schritt || 'diesem Schritt') + ': Wenn ' + (ast ? bed(ast, k.schritt) : m[1]) + ', gilt das als Fehler; die Übergänge sind gesperrt und die Kette bleibt stehen.';
+                    const g = grafcet(m[1]), ast = parse(g.text);
+                    return 'Überwachung von ' + (k.schritt || 'diesem Schritt') + ': Wenn ' + (ast ? bed(ast, k.schritt) : m[1]) + ', gilt das als Fehler; die Übergänge sind gesperrt und die Kette bleibt stehen.' + g.hinweis;
                 }
                 if (k.bereich === 'control' && (m = z.match(/^([A-Z_0-9]+)\s*:\s*(.+)$/i))) {
                     const key = m[1].toUpperCase();
-                    const basis = key.replace(/_S\d+$/, '').replace(/_(S_NO)_S\d+$/, '_$1');
-                    const txt = CTRL[key] || CTRL[basis] || (/^S_SEL_/.test(key) ? 'Handanwahl dieses Schritts' : /^OUT_S_NO_/.test(key) ? 'Meldung: dieser Schritt ist aktiv' : null);
+                    const sSel = /^S_SEL_(.+)$/.exec(key), sNo = /^OUT_S_NO_(.+)$/.exec(key);
+                    const txt = CTRL[key] || (sSel ? 'Handanwahl von Schritt ' + sSel[1] + ' (im Handbetrieb mit S_ON/S_OFF schalten)' : sNo ? 'Meldung: Schritt ' + sNo[1] + ' ist aktiv' : null);
                     const ast = parse(m[2]);
                     return key + ' ← ' + m[2].trim() + (txt ? ': ' + txt + '.' : '.') + (ast && ast.k === 'not' ? ' (Hier ist die Variable negiert gebunden.)' : '');
                 }
@@ -19939,29 +19960,116 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 return null;
             }
 
+            // ---- Schreibweisen, die der Parser vor dem Übersetzen umformt ----
+            // Grafcet-UND/ODER (* und +, siehe window._grafcetUndOder). In der
+            // Schrittkette gilt es immer (wie im SK-Parser), sonst nur, wenn die
+            // Zeile * oder + mit &&, ||, ¬ mischt (wie in parseToGraph).
+            function grafcet(expr, nurGemischt) {
+                const t = String(expr == null ? '' : expr);
+                if (!/[*+]/.test(t) || typeof window._grafcetUndOder !== 'function') return { text: t, hinweis: '' };
+                if (nurGemischt && !/&&|\|\||¬|!(?!=)|&|\||\b(?:AND|UND|OR|ODER|NOT|NICHT)\b/i.test(t)) return { text: t, hinweis: '' };
+                const g = window._grafcetUndOder(t);
+                return { text: g, hinweis: g !== t ? ' (* heißt hier UND, + heißt ODER, wie im GRAFCET.)' : '' };
+            }
+            const ID = '[A-Za-zÄÖÜäöüß_][A-Za-z0-9ÄÖÜäöüß_]*';
+            // Zuweisung (IS, IST, GLEICH, <-, =) auf := bringen, ^ und v als UND/ODER,
+            // Zeitangaben 2s, 500ms, T#2s, T#500ms in Sekunden (parseTimerSeconds).
+            function vorbereiten(code) {
+                let c = code.replace(new RegExp('^(' + ID + ')\\s*(?:<-|=(?!=)|\\bIST\\b|\\bIS\\b|\\bGLEICH\\b)\\s*', 'i'), '$1 := ');
+                c = c.replace(/\^/g, ' && ').replace(/(^|[^A-Za-z0-9ÄÖÜäöüß_.])v(?![A-Za-z0-9ÄÖÜäöüß_])/g, '$1 || ');
+                c = c.replace(/([(,]\s*)(?:T#\s*(\d+(?:\.\d+)?)\s*(ms|s)?|(\d+(?:\.\d+)?)\s*(ms|s))(?=\s*[,);])/gi, (all, vor, z1, e1, z2, e2) => {
+                    const z = parseFloat(z1 != null ? z1 : z2), e = String(e1 || e2 || 's').toLowerCase();
+                    return vor + String(e === 'ms' ? +(z / 1000).toFixed(6) : z);
+                });
+                return c.replace(/\s{2,}/g, ' ').trim();
+            }
+            // INPUT NAME: Eingang anlegen, auch wenn ihn noch keine Zeile liest
+            function eingabe(code) {
+                const m = code.match(/^INPUT\s+(.+)$/i);
+                if (!m) return null;
+                const n = m[1].split(/[\s,]+/).filter(Boolean);
+                return (n.length > 1 ? n.join(', ') + ' werden als Eingänge angelegt' : n[0] + ' wird als Eingang angelegt')
+                    + ' (INPUT), auch wenn noch keine Zeile ' + (n.length > 1 ? 'sie' : 'ihn') + ' liest. So ' + (n.length > 1 ? 'stehen sie' : 'steht er') + ' schon im Sim-Panel und in der Zuordnungsliste.';
+            }
+            function bedText(expr, nurGemischt) {
+                const g = grafcet(expr, nurGemischt);
+                const a = parse(g.text);
+                return { text: a ? bed(a) : String(expr).trim(), hinweis: g.hinweis };
+            }
+            // Speicher-Kurzform  X := SR(SETZEN, RUECKSETZEN[; MERKER])  bzw. RS(…)
+            function speicherKurz(h) {
+                const sr = h.type === 'SR';
+                const s = bedText(h.setExpr, true), r = bedText(h.resetExpr, true);
+                return h.lhs + ' ist ein Speicher (' + h.type + '-Glied, ' + (sr ? 'rücksetzdominant' : 'setzdominant') + '): ' + h.lhs + ' wird eingeschaltet, wenn ' + s.text + ', und ausgeschaltet, wenn ' + r.text + '. '
+                    + 'Sind beide zugleich erfüllt, gewinnt das ' + (sr ? 'Ausschalten' : 'Einschalten') + '; sonst behält ' + h.lhs + ' seinen Zustand.'
+                    + (h.merker ? ' Gespeichert wird im Merker ' + h.merker + ', ' + h.lhs + ' folgt ihm.' : ' ' + h.lhs + ' ist dabei selbst der Speicher (kein eigener Merker).')
+                    + (s.hinweis || r.hinweis);
+            }
+            // Benannter Merker an Zeiten, Zählern, Flanken: OUT := TON(A, 2; HILF)
+            function bausteinMerker(h) {
+                if (h.fn === 'R_TRIG' || h.fn === 'F_TRIG')
+                    return ' ' + h.name + ' ist der Flankenmerker: Er hält den Zustand von ' + h.args + ' aus dem letzten Zyklus (wie der Operand M_BIT von P_TRIG/N_TRIG im TIA Portal).';
+                return ' Das Ergebnis des Bausteins steht im Merker ' + h.name + '; ' + h.lhs + ' folgt ihm (' + h.lhs + ' := ' + h.name + ').';
+            }
+            // Benannter Merker in der Langform: S1 := (A; NAME), S1 := A (; NAME), Z := (Q1; NAME)
+            function langformMerker(code) {
+                let m = code.match(new RegExp('^([SR])(\\d+)(_RS|_SR)?\\s*:=\\s*(.*?)\\s*$', 'i'));
+                if (m) {
+                    let t = m[4].match(new RegExp('^\\((.+);\\s*(' + ID + ')\\s*\\)$')) || m[4].match(new RegExp('^(.+?)\\s*\\(\\s*;\\s*(' + ID + ')\\s*\\)$'));
+                    if (t) return { code: m[1] + m[2] + (m[3] || '') + ' := ' + t[1].trim(), hinweis: ' Der Speicher dieses Glieds heißt ' + t[2] + ' (statt Q' + m[2] + (m[3] || '').toUpperCase() + ').' };
+                }
+                const namen = [];
+                const c = code.replace(new RegExp('\\(\\s*Q(\\d+)(_RS|_SR)?\\s*;\\s*(' + ID + ')\\s*\\)', 'gi'), (all, n, suf, name) => { namen.push(['Q' + n + (suf || '').toUpperCase(), name]); return 'Q' + n + (suf || ''); });
+                if (!namen.length) return null;
+                return { code: c, hinweis: namen.map(([q, name]) => ' Der Speicher ' + q + ' heißt ab hier ' + name + ' (Merker); im ganzen Programm steht ' + name + ' für ' + q + '.').join('') };
+            }
+
             window._explainLine = function(rawLine, ctx) {
                 if (!rawLine) return null;
                 let line = String(rawLine), comment = null;
                 const ci = line.indexOf('//');
                 if (ci >= 0) { comment = line.substring(ci + 2).trim(); line = line.substring(0, ci); }
-                const code = line.trim();
+                const roh = line.trim();
                 const mitKommentar = (s) => (s && comment ? s + '   💬 ' + comment : s);
-                hatKette = !!(ctx && /^\s*SCHRITTKETTE\b/im.test(ctx.text || ''));
-                if (code && ctx && ctx.text != null) {
+                const text = ctx && ctx.text != null ? String(ctx.text) : roh;
+                hatKette = /^\s*SCHRITTKETTE\b/im.test(text);
+                // Zähler mit CTUD (auch mit benanntem Merker: Z := CTUD(…; M) → M_QD, M_CV)
+                ctudNamen = new Set();
+                text.split('\n').forEach(z => {
+                    const c = z.split('//')[0].match(new RegExp('^\\s*(' + ID + ')\\s*:=\\s*CTUD\\s*\\((.*?)(?:;\\s*(' + ID + ')\\s*)?\\)\\s*$', 'i'));
+                    if (c) { ctudNamen.add(c[1].toUpperCase()); if (c[3]) ctudNamen.add(c[3].toUpperCase()); }
+                });
+                if (!roh) return _boolExplain(rawLine);
+                if (ctx && ctx.text != null) {
                     const k = skKontext(ctx.text, ctx.lineIdx);
-                    if (k) { const s = skErklaere(code, k); if (s) return mitKommentar(s + analogHinweis(code)); }
+                    if (k) { const s = skErklaere(roh, k); if (s) return mitKommentar(s + analogHinweis(roh)); }
                 }
-                const m = code.match(/^([A-Za-zÄÖÜäöüß_][A-Za-z0-9ÄÖÜäöüß_]*)\s*(?::=|<-|=|\bIST\b|\bGLEICH\b)\s*(.+)$/i);
-                if (m && !/^[SRQ]\d+(?:_(?:SR|RS))?$/i.test(m[1])) {
-                    const ast = parse(m[2]);
+                if (/^INPUT\b/i.test(roh)) { const s = eingabe(roh); if (s) return mitKommentar(s); }
+                const code = vorbereiten(roh);
+                const kurz = typeof window._matchSpeicherKurzform === 'function' ? window._matchSpeicherKurzform(code) : null;
+                if (kurz) return mitKommentar(speicherKurz(kurz) + analogHinweis(code));
+                let z = code, zusatz = '';
+                const bm = typeof window._matchBausteinMerker === 'function' ? window._matchBausteinMerker(code) : null;
+                if (bm) { z = bm.lhs + ' := ' + bm.fn + '(' + bm.args + ')'; zusatz = bausteinMerker(bm); }
+                const lf = langformMerker(z);
+                if (lf) { z = lf.code; zusatz += lf.hinweis; }
+                const m = z.match(new RegExp('^(' + ID + ')\\s*:=\\s*(.+)$'));
+                if (m) {
+                    const g = grafcet(m[2], true);
+                    if (g.hinweis) { z = m[1] + ' := ' + g.text; zusatz += g.hinweis; }
+                }
+                const m2 = z.match(new RegExp('^(' + ID + ')\\s*:=\\s*(.+)$'));
+                if (m2 && !/^[SRQ]\d+(?:_(?:SR|RS))?$/i.test(m2[1])) {
+                    const ast = parse(m2[2]);
                     if (ast && brauchtNeu(ast)) {
-                        const s = zuweisung(m[1], ast, null);
-                        if (s) return mitKommentar(s + analogHinweis(code));
+                        const s = zuweisung(m2[1], ast, null);
+                        if (s) return mitKommentar(s + zusatz + analogHinweis(code));
                     }
                 }
-                const alt = _boolExplain(rawLine);
-                return alt && code ? alt + analogHinweis(code) : alt;
+                const alt = _boolExplain(z);
+                return mitKommentar(alt ? alt + zusatz + analogHinweis(code) : alt);
             };
+            window._explainLine.vorbereiten = vorbereiten;
             const G = window._CODE_GLOSSARY || (window._CODE_GLOSSARY = {});
             Object.assign(G, {
                 'Vergleich': { title: 'Vergleich', syntax: 'A < B   A > B   A <= B   A >= B   A == B   A != B', desc: 'Vergleicht zwei Zahlen (z. B. einen Analogwert mit einer Grenze). Ergebnis ist 1 (wahr) oder 0 (falsch). Vergleich und && / || nicht in derselben Zeile mischen: das Ergebnis erst einer Hilfsvariablen zuweisen.', lhs: 'Ein Merker oder Ausgang, der 1 oder 0 wird.', rhs: 'Zwei Zahlenwerte mit einem Vergleichszeichen dazwischen.', scenario: '„über", „unter", „mindestens", „höchstens", „erreicht", „überschreitet"', example: 'HEISS := OELTEMP > 60\nZU_KALT := OELTEMP < 20' },
@@ -19970,16 +20078,33 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 '.cv/.et': { title: 'Zählerstand und Zeit lesen', syntax: 'Z.cv   T.et', desc: '.cv liest den aktuellen Zählerstand eines CTU-Zählers, .et die abgelaufene Zeit eines Timers (in Sekunden). Damit kann man rechnen und vergleichen.', example: 'HALB := Z.cv >= 5' },
                 'SCHRITTKETTE': { title: 'Schrittkette (DSL)', syntax: 'SCHRITTKETTE NAME:\n  STEP S1 (TEXT):\n    AKTOR := TRUE\n  TRANS:\n    BEDINGUNG -> S2\nEND', desc: 'Ablaufsteuerung wie GRAFCET/S7-GRAPH: immer genau ein Schritt aktiv. Aktionen gelten nur im aktiven Schritt (Qualifier N, C, P, D t, L t, S, R), Übergänge mit -> wechseln in den nächsten Schritt; AFTER t ist eine Wartezeit im Schritt. Der Knopf „📘 SK-Doku" erklärt alles ausführlich.', example: 'SCHRITTKETTE PRESSE:\n  STEP S1 (BEREIT):\n  TRANS:\n    START -> S2\n  STEP S2 (PRESSEN):\n    ZYL := TRUE\n  TRANS:\n    UNTEN && AFTER 1.5 -> S1\nEND' }
             });
+            Object.assign(G, {
+                'Merker': { title: 'Benannter Merker („; NAME“)', syntax: 'G := SR(A, B; SPEICHER)\nOUT := TON(IN, 2.0; HILF)\nOUT := R_TRIG(CLK; FM)\nS1 := (A; SPEICHER)\nZ := (Q1; SPEICHER)', desc: 'Hinter dem Semikolon in der Klammer steht der Name eines Merkers. Beim SR- und RS-Glied ist er der Speicher selbst, bei Zeiten und Zählern hält er das Ergebnis des Bausteins, bei R_TRIG und F_TRIG ist er der Flankenmerker (alter Zustand von CLK, wie M_BIT bei P_TRIG/N_TRIG im TIA Portal). Ohne „; NAME“ gibt es keinen eigenen Merker.', example: 'LAMPE := SR(START, STOP; ANLAGE_EIN)' },
+                'INPUT': { title: 'Eingang anlegen (INPUT)', syntax: 'INPUT NAME', desc: 'Legt NAME als Eingang an, auch wenn noch keine Zeile ihn liest. So steht er schon im Sim-Panel und in der Zuordnungsliste.', example: 'INPUT NOTAUS' },
+                'GRAFCET': { title: 'UND und ODER als * und + (GRAFCET)', syntax: 'A * B   (UND)\nA + B   (ODER)', desc: 'Wie in GRAFCET (IEC 60848) und in der Norm-Ansicht der Schrittkette heißt * UND und + ODER. Das gilt in Übergängen, INTERLOCK und SUPERVISION einer Schrittkette und in Zeilen, die * oder + mit &&, || oder ¬ mischen. Steht eine Zahl, ein Vergleich oder ein Baustein in der Zeile, rechnet VALIS wie gewohnt.', example: 'START * REED_HINTEN -> S2' },
+                'Bausteinausgang': { title: 'Weitere Ausgänge von Bausteinen', syntax: 'T.q   Z_QD   Z_CV', desc: '.q liest den Ausgang Q eines Bausteins in einer Rechnung oder einem Vergleich. Ein Vor-/Rückwärtszähler Z := CTUD(…) hat zwei weitere Ausgänge: Z_QD ist wahr, wenn der Zählerstand 0 oder kleiner ist, Z_CV ist der Zählerstand.', example: 'LEER := Z_QD' }
+            });
             // Für die Konstrukt-Chips im Erklärpanel
             window._explainChips = function(code) {
                 const out = [];
+                // Jeder Baustein mit Glossar-Eintrag (TON … TAKTGEBER, SR/RS-Kurzform, Regler)
+                Object.keys(G).forEach(k => { if (/^[A-Z_]+$/.test(k) && !/^(TRUE|FALSE|INPUT|SCHRITTKETTE|GRAFCET)$/.test(k) && new RegExp('(^|[^A-Za-z0-9_])' + k + '\\s*\\(', 'i').test(code)) out.push(k); });
+                // Langform des Speichers: S1 / R1 / Q1 (SR) bzw. S1_RS … (RS)
+                if (/(^|[^A-Za-z0-9_])[SRQ]\d+_RS\b/i.test(code)) out.push('RS');
+                else if (/(^|[^A-Za-z0-9_])[SRQ]\d+(?:_SR)?\b/.test(code)) out.push('SR');
+                if (/^\s*INPUT\b/i.test(code)) out.push('INPUT');
+                if (/;\s*[A-Za-zÄÖÜäöüß_]/.test(code)) out.push('Merker');
+                const imSk = /->|^\s*(?:INTERLOCK|SUPERVISION)\s*:/i.test(code);
+                const gf = !!grafcet(code.replace(/->.*$/, '').replace(/^\s*(?:INTERLOCK|SUPERVISION)\s*:/i, '').replace(/^.*?:=/, ''), !imSk).hinweis;
+                if (gf) out.push('GRAFCET');
+                if (/\.q\b|_QD\b|_CV\b/i.test(code)) out.push('Bausteinausgang');
                 if (/\b(SCHRITTKETTE|STEP|TRANS)\b|->/.test(code)) out.push('SCHRITTKETTE');
                 if (/\bZWEIPUNKT\s*\(/i.test(code)) out.push('ZWEIPUNKT');
                 if (/\bPID\s*\(/i.test(code)) out.push('PID');
                 if (/\bZUSTAND\s*\(/i.test(code)) out.push('ZUSTAND');
                 if (/<=|>=|==|!=|<>|[≤≥≠<>]/.test(code.replace(/->|<-/g, ' '))) out.push('Vergleich');
                 const ohneMinus = code.replace(/->|<-|:=/g, ' ').replace(/([<>=(,?:]|^)\s*-\s*(?=\d)/g, '$1 ');
-                if (/[+*/%-]|\b(MIN|MAX|ABS|ROUND|FLOOR|CEIL)\s*\(/i.test(ohneMinus)) out.push('Rechnen');
+                if (/[+*/%-]|\b(MIN|MAX|ABS|ROUND|FLOOR|CEIL)\s*\(/i.test(gf ? ohneMinus.replace(/[*+]/g, ' ') : ohneMinus)) out.push('Rechnen');
                 if (/\?[^:]*:/.test(code)) out.push('? :');
                 if (/\.(cv|et)\b/i.test(code)) out.push('.cv/.et');
                 return out;
@@ -20439,7 +20564,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
             if (/\b[SRQ]\d+_RS\b/i.test(codePart)) add('RS');
             else if (/\b[SRQ]\d+(?:_SR)?\b/.test(codePart)) add('SR');
             const cPatterns = [
-                [/:=|<-|\bIST\b|\bGLEICH\b/i, ':='],
+                [/:=|<-|\bIST\b|\bIS\b|\bGLEICH\b/i, ':='],
                 [/&&|&(?!&)|\bAND\b|\bUND\b|∧/i, '&&'],
                 [/\|\||\|(?!\|)|\bOR\b|\bODER\b|∨/i, '||'],
                 [/¬|!|\bNOT\b|\bNICHT\b/i, '¬'],

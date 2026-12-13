@@ -35,6 +35,7 @@ Eine leistungsstarke, browserbasierte Logik-IDE, Schaltplangenerator und 2D-Phys
 ### 🧠 Logik-Engine & Code-Editor
 * **Native SR- & RS-Flip-Flop Unterstützung:** Der Compiler erkennt Variablen mit `S`, `R` und `Q` (gefolgt von einer Zahl) automatisch und fasst sie in speziellen Speicherbausteinen zusammen. Über die Suffixe `_SR` und `_RS` können Sie explizit zwischen rücksetzdominanten und setzdominanten Gliedern wählen.
 * **Syntax-Hervorhebung:** Benutzerdefiniertes Highlighting für Operatoren, Zuweisungen und SR-Glieder.
+* **Code-/Logik-Erklärmodus:** Übersetzt die Zeile unter dem Cursor in einen deutschen (oder englischen) Satz, auch für alle Bausteine hinter „Weitere“, die Speicher-Kurzform `X := SR(…, …)`, benannte Merker mit `; NAME`, `*`/`+` als UND/ODER nach GRAFCET, parallele Verzweigungen `-> [S2, S3]`, Zeitangaben wie `500ms` oder `T#2s`, `INPUT` und die Ausgänge `Z_QD`/`Z_CV` eines CTUD. Prüfung `node pruefungen/erklaermodus-pruefung.js` liest die Sprachmittel aus dem Parser und schlägt fehl, sobald neue Syntax keinen Satz bekommt.
 * **Pulse-Catch / Afterglow:** Extrem kurze Logik-Impulse (die für das menschliche Auge zu schnell wären) erzeugen in den Plänen einen atmosphärischen "Nachleucht"-Effekt (Fade-Out), sodass kein Signal unbemerkt bleibt.
 
 ### 📐 Smart Auto-Routing (3 Ansichten)
@@ -341,6 +342,7 @@ A powerful, browser-based logic circuit IDE, electrical schematic generator, and
 ### 🧠 Logic Engine & Code Editor
 * **Native SR & RS Flip-Flop Support:** Variables starting with `S`, `R`, and `Q` followed by a number are automatically detected and wrapped into dedicated Flip-Flop logic blocks. You can explicitly create Reset-dominant (SR) or Set-dominant (RS) flip-flops by appending the respective suffixes (`_SR` or `_RS`).
 * **Syntax Highlighting:** Custom, non-blocking text highlighting for operators, assignments, and logic states.
+* **Code/Logic Explain Mode:** Turns the line under the cursor into a German (or English) sentence, including all blocks behind “Weitere”, the memory short form `X := SR(…, …)`, named markers with `; NAME`, `*`/`+` as AND/OR in GRAFCET style, parallel branches `-> [S2, S3]`, times like `500ms` or `T#2s`, `INPUT` and the outputs `Z_QD`/`Z_CV` of a CTUD. The check `node pruefungen/erklaermodus-pruefung.js` reads the language features from the parser and fails as soon as new syntax gets no sentence.
 * **Pulse-Catch / Afterglow:** Extremely fast logical impulses trigger an atmospheric "afterglow" fade-out effect in the visual diagrams, ensuring you never miss a split-second signal.
 
 ### 📐 Smart Auto-Routing (3 Views)

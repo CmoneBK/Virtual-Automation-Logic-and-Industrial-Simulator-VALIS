@@ -23,7 +23,7 @@
  * Rechenmodell: Kabel und geschlossene Kontakte sind ideale Leiter
  * (Union-Find), Verbraucher Widerstände. Bei eingeschalteter Anlage
  * liegen +24 V und 0 V fest, die übrigen Knoten folgen aus der Knoten-
- * analyse (G · U = I). Ein Knoten ohne Verbindung zu einer Schiene liegt
+ * analyse (Rechenkern elektro-netz.js). Ein Knoten ohne Verbindung zu einer Schiene liegt
  * frei; das Messgerät zeigt dort 0 V (sein Innenwiderstand zieht ihn
  * auf COM). Widerstand: Anlage spannungsfrei, alle Relais abgefallen,
  * 1 A in die rote Spitze, COM auf 0 V, R = U.
@@ -110,28 +110,6 @@
         else if (e.sem === 'sps_aus') betaetigt = an && !!(logik && e.v in logik ? logik[e.v] : sig);
         return e.nc ? !betaetigt : betaetigt;
     }
-    // Lineares Gleichungssystem (Gauß mit Spaltenpivot), klein
-    function loese(A, b) {
-        const n = b.length;
-        for (let i = 0; i < n; i++) {
-            let p = i;
-            for (let r = i + 1; r < n; r++) if (Math.abs(A[r][i]) > Math.abs(A[p][i])) p = r;
-            if (Math.abs(A[p][i]) < 1e-15) continue;
-            if (p !== i) { [A[p], A[i]] = [A[i], A[p]]; [b[p], b[i]] = [b[i], b[p]]; }
-            for (let r = i + 1; r < n; r++) {
-                const f = A[r][i] / A[i][i]; if (!f) continue;
-                for (let c = i; c < n; c++) A[r][c] -= f * A[i][c];
-                b[r] -= f * b[i];
-            }
-        }
-        const x = new Array(n).fill(0);
-        for (let i = n - 1; i >= 0; i--) {
-            let s = b[i];
-            for (let c = i + 1; c < n; c++) s -= A[i][c] * x[c];
-            x[i] = Math.abs(A[i][i]) < 1e-15 ? 0 : s / A[i][i];
-        }
-        return x;
-    }
     // Netz bauen: Knoten (Union-Find) und Lasten zwischen Knoten
     function netz(m, opt, sensorZu) {
         const s = opt.s || sps(), an = !!opt.an;
@@ -170,28 +148,8 @@
             const kurz = N.an && (N.find('#P') === N.find('#M') || N.find('#L1') === N.find('#N') || N.find('#P') === N.find('#N') || N.find('#L1') === N.find('#M'));
             const U = new Map();
             if (N.an && !kurz) {
-                // Knoten, die über Lasten an einer Schiene hängen
-                const nb = new Map();
-                const add = (x, y, l) => { if (!nb.has(x)) nb.set(x, []); nb.get(x).push([y, l]); };
-                const L = N.lasten.map(l => ({ a: N.find(l.a), b: N.find(l.b), g: l.g, e: l.e })).filter(l => l.a !== l.b);
-                L.forEach(l => { add(l.a, l.b, l); add(l.b, l.a, l); });
-                const erreicht = new Set(fest.keys()), offen = Array.from(fest.keys());
-                while (offen.length) { const x = offen.pop(); for (const [y] of (nb.get(x) || [])) if (!erreicht.has(y)) { erreicht.add(y); offen.push(y); } }
-                const unb = Array.from(erreicht).filter(g => !fest.has(g));
-                const idx = new Map(unb.map((g, i) => [g, i]));
-                const A = unb.map(() => new Array(unb.length).fill(0)), b = new Array(unb.length).fill(0);
-                for (const l of L) {
-                    for (const [x, y] of [[l.a, l.b], [l.b, l.a]]) {
-                        if (!idx.has(x)) continue;
-                        const i = idx.get(x);
-                        A[i][i] += l.g;
-                        if (idx.has(y)) A[i][idx.get(y)] -= l.g;
-                        else if (fest.has(y)) b[i] += l.g * fest.get(y);
-                    }
-                }
-                const x = unb.length ? loese(A, b) : [];
-                fest.forEach((u, g) => U.set(g, u));
-                unb.forEach((g, i) => U.set(g, x[i]));
+                const zweige = N.lasten.map(l => ({ a: N.find(l.a), b: N.find(l.b), g: l.g }));
+                window.ElNetz.gleich({ fest: Array.from(fest), zweige }).forEach((u, g) => U.set(g, u));
             }
             return { N, U, kurz };
         };
@@ -219,29 +177,8 @@
     // Widerstand zwischen zwei Punkten bei ausgeschalteter Anlage (Ω, Infinity = kein Durchgang)
     function widerstand(m, a, b, opt) {
         const N = netz(m, Object.assign({}, opt, { an: false }), null);
-        const ga = N.find(N.knoten(a)), gb = N.find(N.knoten(b));
-        if (ga === gb) return 0;
-        const nb = new Map();
-        const L = N.lasten.filter(l => !l.versorgung).map(l => ({ a: N.find(l.a), b: N.find(l.b), g: l.g })).filter(l => l.a !== l.b);
-        L.forEach(l => { (nb.get(l.a) || nb.set(l.a, []).get(l.a)).push(l.b); (nb.get(l.b) || nb.set(l.b, []).get(l.b)).push(l.a); });
-        const kom = new Set([ga]), offen = [ga];
-        while (offen.length) { const x = offen.pop(); for (const y of (nb.get(x) || [])) if (!kom.has(y)) { kom.add(y); offen.push(y); } }
-        if (!kom.has(gb)) return Infinity;
-        const unb = Array.from(kom).filter(g => g !== gb);
-        const idx = new Map(unb.map((g, i) => [g, i]));
-        const A = unb.map(() => new Array(unb.length).fill(0)), rhs = new Array(unb.length).fill(0);
-        for (const l of L) {
-            if (!kom.has(l.a)) continue;
-            for (const [x, y] of [[l.a, l.b], [l.b, l.a]]) {
-                if (!idx.has(x)) continue;
-                const i = idx.get(x);
-                A[i][i] += l.g;
-                if (idx.has(y)) A[i][idx.get(y)] -= l.g;
-            }
-        }
-        rhs[idx.get(ga)] = 1;
-        const x = loese(A, rhs);
-        return x[idx.get(ga)];
+        const zweige = N.lasten.filter(l => !l.versorgung).map(l => ({ a: N.find(l.a), b: N.find(l.b), g: l.g }));
+        return window.ElNetz.widerstand(zweige, N.find(N.knoten(a)), N.find(N.knoten(b)));
     }
 
     // ------------------------------------------------------------

@@ -21,6 +21,8 @@
     const teil = id => plan.teile.find(t => t.id === id);
     const rast = v => Math.round(v / RASTER) * RASTER;
     const sym = () => window.iecSymMap || {};
+    const wirksam = () => (window.Hauptmessen ? window.Hauptmessen.wirksam() : null);      // eingebaute Fehler
+    const sucht = () => !!(window.Hauptmessen && window.Hauptmessen.laeuft());             // Fehlersuche: keine Ursache verraten
 
     // ---------- Geometrie ----------
     function klemme(p, ende) {
@@ -95,7 +97,7 @@
         return n;
     }
     function bedienen(t, pol) {
-        const Z = H.freiZustand(), z = Z[t.id]; if (!z) return;
+        const Z = H.zustaende(), z = Z[t.id]; if (!z) return;
         if (t.art === 'sicherung') { z.ganz[pol] = !z.ganz[pol]; if (!z.ganz.includes(false)) z.grund = ''; }
         else if (H.schutzBedienen({ schutz: t }, z) === 'heiss') H.toast('Der Auslöser ist noch zu warm. Warte einen Moment und versuche es dann noch einmal.');
         try { runSimulationTick(); } catch (e) {}
@@ -108,7 +110,7 @@
             const y = PLAN_Y[s];
             P.el('line', { x1: 60, y1: y, x2: M.breite, y2: y, stroke: TINTE, 'stroke-width': 2.5, 'stroke-dasharray': s === 'PE' ? '10 4 2 4' : (s === 'N' ? '14 4' : 'none') });
             P.text(50, y + 4, s, { a: 'end', b: true });
-            if (!o.fest) P.el('line', { x1: 60, y1: y, x2: M.breite, y2: y, stroke: 'transparent', 'stroke-width': 16, 'data-hp-schiene': s });
+            P.el('line', { x1: 60, y1: y, x2: M.breite, y2: y, stroke: 'transparent', 'stroke-width': 16, 'data-hp-schiene': s });
         });
         p.draehte.forEach((x, i) => {
             const l = weg(p, x); if (!l) return;
@@ -117,7 +119,7 @@
             if (pe) e.setAttribute('stroke-dasharray', '10 4 2 4');
             if (!(wahl === 'd' + i && !o.fest)) linien.push([e, x.a]);
             [x.a, x.b].forEach((en, k) => { if (SCHIENEN.includes(en)) { const q = (SCHIENEN.includes(x.b) && !SCHIENEN.includes(x.a)) || k === 0 ? l[0] : l[l.length - 1]; P.punkt(q[0], q[1]); } });
-            if (!o.fest) P.el('polyline', { points: pts, fill: 'none', stroke: 'transparent', 'stroke-width': 12, 'data-hp-draht': i, style: 'cursor:pointer' });
+            P.el('polyline', { points: pts, fill: 'none', stroke: 'transparent', 'stroke-width': 12, 'data-hp-draht': i, style: o.fest ? '' : 'cursor:pointer' });
         });
         p.teile.forEach(t => {
             const gt = P.el('g', { 'data-hp-teil': t.id }), Q = H.pinsel(d, gt), xs = [0, 40, 80].map(v => t.x + v), h = HOEHE[t.art], n = kz[t.id];
@@ -133,15 +135,15 @@
                 Q.text(xs[0] - 26, t.y + 29, n, { a: 'end', b: true }); titel('Sicherung: anklicken zum Unterbrechen oder Ersetzen');
             }
             if (t.art === 'schuetz' || t.art === 'schalter') {
-                const s = H.kontakte(Q, xs, t.y + 30, n, POLE, t.art, t.art === 'schalter' ? 'Motorschutzschalter: anklicken zum Ein- und Ausschalten oder Rückstellen' : '', null, t.variable && t.art === 'schuetz' ? t.variable : '');
+                const s = H.kontakte(Q, xs, t.y + 30, n, POLE, t.art, t.art === 'schalter' ? 'Motorschutzschalter: anklicken zum Ein- und Ausschalten oder Rückstellen' : '', t.variable && t.art === 'schuetz' ? t.variable : '');
                 xs.forEach(x => { Q.linie([[x, t.y], [x, t.y + 5]]); Q.linie([[x, t.y + 55], [x, t.y + 60]]); });
-                if (t.art === 'schalter') { xs.forEach(x => Q.linie([[x, t.y + 43], [x, t.y + 45], [x + 6, t.y + 45], [x + 6, t.y + 51], [x, t.y + 51], [x, t.y + 56]], null, 1.6)); Q.text(xs[2] + 16, t.y + 34, 'I> ' + zahl(t.ir, 1) + ' A', { g: 10, f: '#555' }); setzer.push(z => s(!z[t.id] || z[t.id].ein)); }
+                if (t.art === 'schalter') { xs.forEach(x => Q.linie([[x, t.y + 43], [x, t.y + 45], [x + 6, t.y + 45], [x + 6, t.y + 51], [x, t.y + 51], [x, t.y + 56]], null, 1.6)); Q.text(xs[2] + 16, t.y + 34, 'I> ' + zahl(H.irWirksam(t, wirksam()), 1) + ' A', { g: 10, f: '#555' }); setzer.push(z => s(!z[t.id] || z[t.id].ein)); }
                 else setzer.push((z, st) => s(!!(t.variable && st[t.variable])));
             }
             if (t.art === 'relais') {
                 Q.el('rect', { x: xs[0] - 14, y: t.y + 11, width: 114, height: 28, fill: '#fff', stroke: TINTE, 'stroke-width': 2 });
                 xs.forEach(x => Q.linie([[x, t.y], [x, t.y + 19], [x + 8, t.y + 19], [x + 8, t.y + 31], [x, t.y + 31], [x, t.y + 50]], null, 1.8));
-                Q.text(xs[0] - 26, t.y + 29, n, { a: 'end', b: true }); Q.text(xs[2] + 26, t.y + 29, zahl(t.ir, 1) + ' A', { g: 10, f: '#555' }); titel('Motorschutzrelais: anklicken zum Rückstellen');
+                Q.text(xs[0] - 26, t.y + 29, n, { a: 'end', b: true }); Q.text(xs[2] + 26, t.y + 29, zahl(H.irWirksam(t, wirksam()), 1) + ' A', { g: 10, f: '#555' }); titel('Motorschutzrelais: anklicken zum Rückstellen');
             }
             if (t.art === 'motor') motor(Q, t, n, setzer, o, xs);
             if (o.fest && ['sicherung', 'schalter', 'relais'].includes(t.art)) {
@@ -151,9 +153,9 @@
             if (!o.fest) klemmen(t).forEach(k => { const q = klemme(p, t.id + ':' + k); Q.el('circle', { cx: q.x, cy: q.y, r: t.art === 'knoten' ? 6 : 5, fill: t.art === 'knoten' ? 'transparent' : 'rgba(25,118,210,.25)', stroke: t.art === 'knoten' ? 'none' : '#1976d2', 'stroke-width': 1, 'data-hp-klemme': t.id + ':' + k, style: 'cursor:crosshair' }); });
         });
         return { g, ...M, neu(st) {
-            const Z = H.freiZustand(), da = H.aktiv();
+            const Z = H.zustaende(), da = H.aktiv(), still = sucht();
             setzer.forEach(f => f(Z, st || {}));
-            linien.forEach(([e, k]) => { const kn = Z._ && Z._.w(k), an = da && Z._ && (Z._.spannung.has(kn) || Z._.strom.has(kn)) ? AN : TINTE; if (e.getAttribute('stroke') !== an) { e.setAttribute('stroke', an); e.setAttribute('data-hs-an', an === AN ? '1' : '0'); } });
+            linien.forEach(([e, k]) => { const kn = Z._ && Z._.w(k), an = da && !still && Z._ && (Z._.spannung.has(kn) || Z._.strom.has(kn)) ? AN : TINTE; if (e.getAttribute('stroke') !== an) { e.setAttribute('stroke', an); e.setAttribute('data-hs-an', an === AN ? '1' : '0'); } });
         } };
     }
     function motor(Q, t, name, setzer, o, xs) {
@@ -174,8 +176,8 @@
             const z = Z[t.id] || {}, dreht = Math.abs(z.n || 0) > 20, da = H.aktiv(), v = z.n > 0 ? 1 : -1, R = r + 8, xb = xm - Math.sqrt(R * R - 400);
             kreis.setAttribute('stroke', dreht ? AN : TINTE);
             pfeil.setAttribute('d', dreht ? `M ${xb} ${y + v * 20} A ${R} ${R} 0 0 ${v > 0 ? 1 : 0} ${xb} ${y - v * 20} l -8 ${v * 2} M ${xb} ${y - v * 20} l 1 ${v * 9}` : '');
-            const w = da && (z.verbunden || dreht) ? `${Math.round(Math.abs(z.n) / 5) * 5} 1/min · ${zahl(z.i || 0, 1)} A` : ''; if (werte.textContent !== w) werte.textContent = w;
-            const [art, s] = H.motorMeldung(H.frei() || plan, Z, t, da), txt = H.uebersetzt(s);
+            const w = da && !sucht() && (z.verbunden || dreht) ? `${Math.round(Math.abs(z.n) / 5) * 5} 1/min · ${zahl(z.i || 0, 1)} A` : ''; if (werte.textContent !== w) werte.textContent = w;
+            let [art, s] = H.motorMeldung(H.netz() || plan, Z, t, da); if (sucht() && art === 'fehler') s = dreht ? 'Störung: Der Motor läuft nicht richtig.' : 'Störung: Der Motor steht.'; const txt = H.uebersetzt(s);
             if (txt !== alt) { alt = txt; const zl = H.zeilen(txt, 38); hinweis.forEach((e, j) => { e.textContent = zl[j] || ''; e.setAttribute('fill', art === 'fehler' ? '#c62828' : art === 'an' ? '#2e7d32' : '#555'); }); }
         });
     }
@@ -262,9 +264,10 @@
         if (!box || !offen) return;
         const svg = box.querySelector('svg.hp-svg'), M = groesse(plan), b = Math.max(1400, M.breite + 200), h = Math.max(800, M.hoehe + 100);
         svg.setAttribute('viewBox', `0 0 ${b} ${h}`); Object.assign(svg.style, { width: b * zoom + 'px', height: h * zoom + 'px' });
-        svg.innerHTML = ''; const g = box.ownerDocument.createElementNS(NS, 'g'); svg.appendChild(g);
+        svg.innerHTML = ''; const g = box.ownerDocument.createElementNS(NS, 'g'); g.setAttribute('class', 'hp-plan'); svg.appendChild(g);
         bild = zeichne(box.ownerDocument, g, plan, { namen: sym() });
         try { bild.neu(spsState); } catch (e) {}
+        if (window.Hauptmessen) window.Hauptmessen.zeichnen();
     }
     // Zoom so wählen, dass der Plan in die Breite passt
     function einpassen() {
@@ -319,16 +322,16 @@
             wahl = null; speichern(); eigenschaften(); return;
         }
         if (z.bewegt) { rueck.push(z.alt); speichern(true); return; }
-        if (z.art === 'teil' && H.aktiv() && (z.t.art === 'schalter' || z.t.art === 'relais' || (z.t.art === 'sicherung' && z.pol != null))) bedienen(H.frei().teile.find(t => t.id === z.t.id), z.pol || 0);
+        if (z.art === 'teil' && H.aktiv() && (z.t.art === 'schalter' || z.t.art === 'relais' || (z.t.art === 'sicherung' && z.pol != null))) bedienen(H.netz().teile.find(t => t.id === z.t.id), z.pol || 0);
     }
     function bauen() {
         const d = doc(), leiste = d.getElementById('ced-palette'); if (!leiste) return null;
         const alt = d.getElementById('hp-editor'); if (alt) alt.remove();
         box = d.createElement('div'); box.id = 'hp-editor'; box.tabIndex = 0;
-        box.setAttribute('style', 'display:none;flex:1;min-height:0;outline:none');
+        box.setAttribute('style', 'display:none;flex:1;min-height:0;outline:none;position:relative');
         const K = 'background:#555;color:#fff;';
         box.innerHTML = `<div style="width:190px;background:#252526;border-right:1px solid #444;overflow-y:auto;flex-shrink:0;padding:6px;color:#ddd;font-size:11px">
-            <div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:6px"><button type="button" class="tool-btn" data-hp="antriebe" title="Aus den Antrieben im Dialog einen fertigen Plan zeichnen, den du dann ändern kannst" style="${K}background:#2e7d32">Aus Antrieben</button><button type="button" class="tool-btn" data-hp="zurueck" title="Rückgängig (Strg+Z)" style="${K}">↶</button><button type="button" class="tool-btn" data-hp="kleiner" title="Verkleinern" style="${K}">−</button><button type="button" class="tool-btn" data-hp="groesser" title="Vergrößern" style="${K}">+</button><button type="button" class="tool-btn" data-hp="einpassen" title="An Panel anpassen" style="${K}">⇲</button><button type="button" class="tool-btn" data-hp="leeren" title="Den ganzen Hauptstromkreis löschen" style="${K}background:#777">♻ Leeren</button></div>
+            <div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:6px"><button type="button" class="tool-btn" data-hp="antriebe" title="Aus den Antrieben im Dialog einen fertigen Plan zeichnen, den du dann ändern kannst" style="${K}background:#2e7d32">Aus Antrieben</button><button type="button" class="tool-btn" data-hp="zurueck" title="Rückgängig (Strg+Z)" style="${K}">↶</button><button type="button" class="tool-btn" data-hp="kleiner" title="Verkleinern" style="${K}">−</button><button type="button" class="tool-btn" data-hp="groesser" title="Vergrößern" style="${K}">+</button><button type="button" class="tool-btn" data-hp="einpassen" title="An Panel anpassen" style="${K}">⇲</button><button type="button" class="tool-btn" data-hp="messen" title="Multimeter und Fehlersuche im Hauptstromkreis: Spannung, Strom mit der Zange, Drehfeld und Durchgang" style="${K}background:#00838f">🩺 Messen</button><button type="button" class="tool-btn" data-hp="leeren" title="Den ganzen Hauptstromkreis löschen" style="${K}background:#777">♻ Leeren</button></div>
             <div class="ced-pal-cat">Hauptstromkreis</div>${['sicherung', 'schalter', 'schuetz', 'relais', 'motor'].map(a => `<div class="ced-pal-item" data-hp-neu="${a}" role="button" tabindex="0" style="touch-action:none"><span>${TEXT[a]}</span></div>`).join('')}
             <div class="hp-eigen" style="margin-top:10px;padding:6px;background:#1e1e1e;border-radius:3px;line-height:1.4"></div></div>
             <div class="hp-flaeche" style="flex:1;overflow:auto;position:relative;background:#fafafa;background-image:radial-gradient(#d0d0d0 1px,transparent 1px);background-size:10px 10px"><svg class="hp-svg" xmlns="${NS}" style="display:block;max-width:none;max-height:none;touch-action:none"></svg></div>`;
@@ -342,7 +345,7 @@
         box.addEventListener('change', e => { const k = e.target.getAttribute('data-e'); if (k) aendern(k, e.target.value); });
         box.addEventListener('click', e => {
             const b = e.target.closest('[data-hp]'), a = b && b.getAttribute('data-hp'); if (!a) return;
-            if (a === 'loeschen') { loeschen(); eigenschaften(); } if (a === 'zurueck') zurueck(); if (a === 'einpassen') einpassen();
+            if (a === 'loeschen') { loeschen(); eigenschaften(); } if (a === 'zurueck') zurueck(); if (a === 'einpassen') einpassen(); if (a === 'messen' && window.Hauptmessen) window.Hauptmessen.umschalten(undefined, 'editor');
             if (a === 'kleiner' || a === 'groesser') { zoom = Math.max(0.4, Math.min(2, zoom * (a === 'groesser' ? 1.2 : 1 / 1.2))); malen(); }
             if (a === 'leeren' && plan.teile.length) { const W = box.ownerDocument.defaultView || window; if (!W.confirm('Den ganzen Hauptstromkreis löschen?')) return; merken(); plan = { teile: [], draehte: [] }; wahl = null; speichern(); eigenschaften(); }
             if (a === 'antriebe') { const n = H.freiAusAntrieben(); if (!n) { H.dialog(); return; } const W = box.ownerDocument.defaultView || window; if (plan.teile.length && !W.confirm('Den gezeichneten Hauptstromkreis durch die Antriebe aus dem Dialog ersetzen?')) return; merken(); plan = n; wahl = null; speichern(); einpassen(); eigenschaften(); }
@@ -371,15 +374,18 @@
     }
     window.cedToggleHaupt = w => umschalten(w);     // als Funktion, damit der Knopf auch im abgekoppelten Fenster geht
     window.Hauptplan = {
-        umschalten, zeichne, weg, groesse,
+        umschalten, zeichne, weg, groesse, klemme, kennzeichen,
+        flaeche: () => (offen && box && box.isConnected ? box.querySelector('.hp-flaeche') : null),
+        neuMalen: () => malen(),
         plan: () => plan,
         neuLaden: () => { plan = JSON.parse(JSON.stringify(H.frei() || { teile: [], draehte: [] })); wahl = null; rueck = []; malen(); eigenschaften(); },
         anzeigen: st => { bilder = bilder.filter(b => b.g.isConnected); bilder.forEach(b => b.neu(st)); if (offen && bild && !zieht) bild.neu(st); },
         // Bild im Auto-Schaltplan: verschoben, damit L1 auf Höhe 0 liegt
         imAutoplan: (d, g, namen) => {
-            const k = d.createElementNS(NS, 'g'); k.setAttribute('transform', 'translate(-40, -40)'); g.appendChild(k);
+            const k = d.createElementNS(NS, 'g'); k.setAttribute('class', 'hp-plan'); k.setAttribute('transform', 'translate(-40, -40)'); g.appendChild(k);
             H.pinsel(d, g).text(-15, -34, '— Hauptstromkreis (3/N/PE ~ 50 Hz 400/230 V) —', { b: true, f: '#888' });
-            const b = zeichne(d, k, H.frei(), { fest: true, namen }); bilder = [b]; try { b.neu(spsState); } catch (e) {}
+            const b = zeichne(d, k, H.netz(), { fest: true, namen }); bilder = [b]; try { b.neu(spsState); } catch (e) {}
+            if (window.Hauptmessen) window.Hauptmessen.zeichnen();
             return { breite: b.breite, hoehe: b.hoehe };
         }
     };

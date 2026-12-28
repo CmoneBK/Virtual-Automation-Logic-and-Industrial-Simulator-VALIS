@@ -76,7 +76,8 @@
         motor: () => ({ n: 0, u: 0, i: 0, richtung: 0, phaseFehlt: false, schief: false, verbunden: false, peFehlt: false, strang: [0, 0, 0] })
     };
     /* Knoten zusammenfassen und das Zeigernetz rechnen. fehler: { 'teil:pol': 'offen' |
-     * 'verschweisst' } mit Pol 0 … 2 (beim Motor der Strang). */
+     * 'verschweisst' } mit Pol 0 … 2 (beim Motor der Strang), { 'L2': 'offen' } für einen
+     * fehlenden Außenleiter und { 'teil:ir': 'niedrig' | 'hoch' } für den Einstellwert. */
     function loesen(netz, Z, an, fehler) {
         const eltern = new Map(); let vorn = false;
         const w = k => { while (eltern.has(k)) k = eltern.get(k); return k; };
@@ -88,14 +89,15 @@
             if (ry >= 0 && (rx < 0 || ry < rx)) eltern.set(x, y); else eltern.set(y, x);
         };
         const f = (t, p) => fehler && fehler[t.id + ':' + p];
-        netz.draehte.forEach(d => zu(d.a, d.b));
+        const kanten = [], ideal = (a, b, draht) => { kanten.push({ a, b, draht }); zu(a, b); };      // Leitungen, Brücken, geschlossene Hauptkontakte
+        netz.draehte.forEach((d, i) => ideal(d.a, d.b, i));
         const pole = [], straenge = [];
         netz.teile.forEach(t => {
             const z = Z[t.id], k = p => t.id + ':' + p;
-            if (t.art === 'schuetz') POLE.forEach(([o, u], p) => { const e = f(t, p); if (e === 'verschweisst' || (e !== 'offen' && t.variable && an(t.variable))) zu(k(o), k(u)); });
+            if (t.art === 'schuetz') POLE.forEach(([o, u], p) => { const e = f(t, p); if (e === 'verschweisst' || (e !== 'offen' && t.variable && an(t.variable))) ideal(k(o), k(u)); });
             if (t.art === 'motor') {
-                if (t.bruecke === 'stern') { zu(k('W2'), k('U2')); zu(k('U2'), k('V2')); }
-                if (t.bruecke === 'dreieck') OBEN.forEach((o, p) => zu(k(o), k(UNTEN[p])));
+                if (t.bruecke === 'stern') { ideal(k('W2'), k('U2')); ideal(k('U2'), k('V2')); }
+                if (t.bruecke === 'dreieck') OBEN.forEach((o, p) => ideal(k(o), k(UNTEN[p])));
             }
             if (z.i && POLE.length === z.i.length) POLE.forEach(([o, u], p) => { if (f(t, p) !== 'offen' && (z.ganz ? z.ganz[p] : z.ein)) pole.push({ t, p, a: k(o), b: k(u) }); });
         });
@@ -113,21 +115,21 @@
             e.y0 = y;
             const g = C.polar(y * Is / Us, -(y > 2 ? 65 : phi));
             STRAENGE.forEach(([p, q], j) => {
-                const x = { e, j, a: w(t.id + ':' + p), b: w(t.id + ':' + q), g };
+                const x = { e, j, a: w(t.id + ':' + p), b: w(t.id + ':' + q), g, von: t.id + ':' + p, nach: t.id + ':' + q };
                 if (x.a !== x.b && f(t, j) !== 'offen') { straenge.push(x); zweige.push(x); }
             });
             return e;
         });
-        const U = N.wechsel({ zweige, fest: NETZ.concat([['N', C.neu(0)], ['PE', C.neu(0)]]).filter(([k]) => w(k) === k) });
+        const U = N.wechsel({ zweige, fest: NETZ.concat([['N', C.neu(0)], ['PE', C.neu(0)]]).filter(([k]) => w(k) === k && !(fehler && fehler[k])) });
         const wert = k => U.get(w(k)) || null;
         const i = z => { const x = U.get(z.a), y = U.get(z.b); return x && y ? C.mal(z.g, C.minus(x, y)) : C.neu(0); };
-        pole.forEach((x, k) => { x.i = C.betrag(i(zweige[k])); });
+        pole.forEach((x, k) => { x.ic = i(zweige[k]); x.i = C.betrag(x.ic); });
         const a1 = C.polar(1, 120), a2 = C.polar(1, -120);
         motoren.forEach(e => {
             const uS = [C.neu(0), C.neu(0), C.neu(0)], iS = [C.neu(0), C.neu(0), C.neu(0)], summe = new Map();
             straenge.filter(x => x.e === e).forEach(x => {
                 const p = U.get(x.a), q = U.get(x.b); if (!p || !q) return;
-                uS[x.j] = C.minus(p, q); iS[x.j] = i(x);
+                uS[x.j] = C.minus(p, q); iS[x.j] = x.ic = i(x);
                 summe.set(x.a, C.plus(summe.get(x.a) || 0, iS[x.j])); summe.set(x.b, C.minus(summe.get(x.b) || 0, iS[x.j]));
             });
             e.u1 = C.betrag(C.plus(uS[0], C.plus(C.mal(a1, uS[1]), C.mal(a2, uS[2])))) / 3 / e.Us;
@@ -137,7 +139,48 @@
             e.dir = e.unsym ? Math.sign(e.z.n) || 1 : (e.u1 >= e.u2 ? 1 : -1);
             e.i = Math.max(0, ...[...summe.values()].map(C.betrag)); e.strang = iS.map(C.betrag);
         });
-        return { w, U, wert, pole, motoren, straenge };
+        return { w, U, wert, pole, motoren, straenge, kanten };
+    }
+    // Eingestellter Wert des Motorschutzes, auch wenn er als Fehler verstellt ist
+    const irWirksam = (t, fehler) => Math.round(t.ir * ({ niedrig: 0.6, hoch: 1.6 }[fehler && fehler[t.id + ':ir']] || 1) * 10) / 10;
+    /* Strom in einer Leitung (Stromzange): Alle Ströme, die auf einer Seite der Leitung
+     * in Schutzorgane und Stränge fließen. Liegt dort eine Schiene, zählt die andere
+     * Seite. null = nicht eindeutig (Ringleitung oder beide Seiten an einer Schiene). */
+    function leiterstrom(e, i) {
+        if (!e || e.vorn) return 0;
+        const dr = e.kanten.find(k => k.draht === i); if (!dr) return null;
+        const seite = start => {
+            const da = new Set([start]);
+            for (let neu = true; neu;) { neu = false; e.kanten.forEach(k => { if (k !== dr && da.has(k.a) !== da.has(k.b)) { da.add(k.a); da.add(k.b); neu = true; } }); }
+            return da;
+        };
+        for (const [von, nach] of [[dr.b, dr.a], [dr.a, dr.b]]) {
+            const da = seite(von); if (da.has(nach)) return null;
+            if (SCHIENEN.some(x => da.has(x))) continue;
+            let sum = C.neu(0);
+            const el = e.pole.map(p => [p.a, p.b, p.ic]).concat(e.straenge.map(x => [x.von, x.nach, x.ic]));
+            el.forEach(([a, b, ic]) => { if (!ic) return; if (da.has(a)) sum = C.plus(sum, ic); if (da.has(b)) sum = C.minus(sum, ic); });
+            return C.betrag(sum);
+        }
+        return null;
+    }
+    // Widerstand zwischen zwei Punkten bei ausgeschalteter Anlage (Schütze abgefallen)
+    function widerstand(netz, Z, fehler, a, b) {
+        const eltern = new Map(), w = k => { while (eltern.has(k)) k = eltern.get(k); return k; }, zu = (x, y) => { x = w(x); y = w(y); if (x !== y) eltern.set(x, y); };
+        const f = (t, p) => fehler && fehler[t.id + ':' + p], zweige = [];
+        netz.draehte.forEach(d => zu(d.a, d.b));
+        netz.teile.forEach(t => {
+            const z = Z[t.id] || ANFANG[t.art](), k = p => t.id + ':' + p;
+            if (t.art === 'schuetz') POLE.forEach(([o, u], p) => { if (f(t, p) === 'verschweisst') zu(k(o), k(u)); });
+            else if (t.art === 'motor') { if (t.bruecke === 'stern') { zu(k('W2'), k('U2')); zu(k('U2'), k('V2')); } if (t.bruecke === 'dreieck') OBEN.forEach((o, p) => zu(k(o), k(UNTEN[p]))); }
+            else if (t.art !== 'knoten') POLE.forEach(([o, u], p) => { if (f(t, p) !== 'offen' && (z.ganz ? z.ganz[p] : t.art === 'relais' || z.ein)) zu(k(o), k(u)); });
+        });
+        netz.teile.filter(t => t.art === 'motor').forEach(t => {
+            // Wicklungswiderstand aus den Kupferverlusten bei Bemessungslast geschätzt
+            const m = t.motor, stern = m.U !== '400/690', R = 1.6 * Math.max(0.005, 1 - m.n / drehfeldzahl(m.n)) * (stern ? U_STERN : 400) / (stern ? m.I : m.I / Math.sqrt(3));
+            STRAENGE.forEach(([p, q], j) => { const x = w(t.id + ':' + p), y = w(t.id + ':' + q); if (x !== y && f(t, j) !== 'offen') zweige.push({ a: x, b: y, g: 1 / R }); });
+        });
+        return N.widerstand(zweige, w(a), w(b));
     }
     const NETZ = LX.map(l => [l, N.drehstrom(U_STERN)[l]]);
     /* Das Netz um dt Sekunden weiterrechnen. Ändert Z (Zustand je Teil) und gibt das
@@ -157,7 +200,7 @@
         const kurzschluss = () => {
             // zuerst löst der Schalter magnetisch aus, sonst schmelzen die Sicherungen
             for (let n = 0; e && n < 4; n++) {
-                const heiss = e.pole.filter(p => p.i > (p.t.art === 'schalter' ? Math.max(100, 13 * p.t.ir) : 500));
+                const heiss = e.pole.filter(p => p.i > (p.t.art === 'schalter' ? Math.max(100, 13 * irWirksam(p.t, fehler)) : 500));
                 if (!heiss.length) return;
                 const sch = heiss.filter(p => p.t.art === 'schalter'), si = heiss.filter(p => p.t.art === 'sicherung');
                 if (!sch.length && !si.length) { e.vorn = true; return; }
@@ -173,7 +216,7 @@
             if (!e || e.vorn) motoren.forEach(t => laeufer(null, t, Z[t.id], h)); else e.motoren.forEach(m => laeufer(m, m.t, m.z, h));
             netz.teile.forEach(t => {
                 if (t.art !== 'schalter' && t.art !== 'relais') return;
-                const z = Z[t.id], iR = e ? Math.max(0, ...e.pole.filter(p => p.t === t).map(p => p.i)) / t.ir : 0;
+                const z = Z[t.id], iR = e ? Math.max(0, ...e.pole.filter(p => p.t === t).map(p => p.i)) / irWirksam(t, fehler) : 0;
                 z.waerme += (Math.min(5, iR) ** 2 - z.waerme) * h / TAU;
                 if (iR > 0 && z.waerme > AUSLOESE && !z.ausgeloest) { z.ausgeloest = true; z.grund = 'thermisch'; if (t.art === 'schalter') z.ein = false; }
             });
@@ -192,7 +235,7 @@
             z.richtung = da && !m.unsym ? m.dir : 0; z.phaseFehlt = da && m.unsym; z.schief = da && m.schief;
             z.peFehlt = !!(e && e.w(t.id + ':PE') !== e.w('PE'));
         });
-        Z._ = { w: e ? e.w : (k => k), wert: e && !e.vorn ? e.wert : () => null, spannung, strom, vorn: !!(e && e.vorn), kurz };
+        Z._ = { e, w: e ? e.w : (k => k), wert: e && !e.vorn ? e.wert : () => null, spannung, strom, vorn: !!(e && e.vorn), kurz };
         return e;
     }
     // Läufer eines Motors um h Sekunden weiterdrehen
@@ -250,17 +293,20 @@
             }
         });
         if (sd) { draht(Y3 + ':2', Y3 + ':4', 765); draht(Y3 + ':4', Y3 + ':6', 765); }
-        draht('PE', M + ':PE', null, x + (sd ? 490 : (zweit ? 310 : 130)));
+        draht('PE', M + ':PE', null, x + (sd ? 490 : (zweit ? 310 : 150)));
         return { teile, draehte };
     }
 
-    /* Zustand eines Antriebs mit einfachen Namen; Z hält ihn je Teil der Netzliste. */
-    function neuerZustand() {
-        const Z = { F: ANFANG.sicherung(), S: ANFANG.schalter(), M: ANFANG.motor() }, z = { Z, kurz: false };
-        const durch = (n, teil, k) => Object.defineProperty(z, n, { get: () => Z[teil][k], set: v => { Z[teil][k] = v; }, enumerable: true });
+    /* Zustand eines Antriebs mit einfachen Namen; Z hält ihn je Teil der Netzliste,
+     * vor = Vorsilbe der Teile dieses Antriebs. */
+    function neuerZustand(Z, vor) {
+        Z = Z || {}; vor = vor || '';
+        const art = { F: 'sicherung', S: 'schalter', M: 'motor' }, z = { Z, kurz: false };
+        Object.keys(art).forEach(t => { if (!Z[vor + t]) Z[vor + t] = ANFANG[art[t]](); });
+        const durch = (n, teil, k) => Object.defineProperty(z, n, { get: () => Z[vor + teil][k], set: v => { Z[vor + teil][k] = v; }, enumerable: true });
         durch('n', 'M', 'n'); durch('richtung', 'M', 'richtung'); durch('verbunden', 'M', 'verbunden'); durch('phasenFehlen', 'M', 'phaseFehlt'); durch('schief', 'M', 'schief'); durch('iStrang', 'M', 'strang');
         durch('waerme', 'S', 'waerme'); durch('schutzEin', 'S', 'ein'); durch('ausgeloest', 'S', 'ausgeloest'); durch('sicherung', 'F', 'ganz'); durch('i', 'F', 'i');
-        Object.defineProperty(z, 'grund', { get: () => Z.S.grund || Z.F.grund || '', set: v => { Z.S.grund = v; Z.F.grund = v; }, enumerable: true });
+        Object.defineProperty(z, 'grund', { get: () => Z[vor + 'S'].grund || Z[vor + 'F'].grund || '', set: v => { Z[vor + 'S'].grund = v; Z[vor + 'F'].grund = v; }, enumerable: true });
         return z;
     }
     const NETZE = new WeakMap();
@@ -272,34 +318,20 @@
         return z;
     }
     // Motorschutz von Hand schalten bzw. zurückstellen. Ergebnis: true oder 'heiss'
+    const EIN = z => ('schutzEin' in z ? 'schutzEin' : 'ein');      // Fassade eines Antriebs oder Zustand des Teils
     function schutzBedienen(a, z) {
         if (z.ausgeloest) {
             if (z.waerme > WIEDER) return 'heiss';
-            z.ausgeloest = false; z.grund = ''; z.schutzEin = true; return true;
+            z.ausgeloest = false; z.grund = ''; z[EIN(z)] = true; return true;
         }
-        if (a.schutz.art === 'schalter') z.schutzEin = !z.schutzEin;
+        if (a.schutz.art === 'schalter') z[EIN(z)] = !z[EIN(z)];
         return true;
     }
     // Signal des Hilfskontakts für das Programm
     function hilfskontakt(a, z) {
-        const bereit = !z.ausgeloest && z.schutzEin;
+        const bereit = !z.ausgeloest && z[EIN(z)];
         return a.schutz.meldung === 'ausgeloest' ? !bereit : bereit;
     }
-    function meldung(a, z, an, netzDa) {
-        if (!netzDa) return ['', 'Anlage ist aus'];
-        if (z.grund === 'kurz' && (z.ausgeloest || z.sicherung.includes(false))) return ['fehler', 'Kurzschluss: Die Schütze waren gleichzeitig angezogen. Der Schutz hat ausgelöst.'];
-        if (z.ausgeloest && z.verbunden) return ['fehler', 'Das Motorschutzrelais hat ausgelöst, aber sein Hilfskontakt schaltet das Schütz nicht ab.'];
-        if (z.ausgeloest) return ['fehler', 'Der Motorschutz hat ausgelöst. Zum Rückstellen anklicken.'];
-        if (!z.schutzEin) return ['', 'Der Motorschutzschalter ist aus.'];
-        if (z.schief && z.verbunden) return ['fehler', 'Die Stränge werden ungleich belastet: Ein Strang oder eine Verbindung ist unterbrochen.'];
-        if (z.phasenFehlen) return ['fehler', Math.abs(z.n) > 60 ? 'Ein Außenleiter fehlt: Der Motor läuft weiter und nimmt zu viel Strom auf.' : 'Ein Außenleiter fehlt: Der Motor läuft nicht an.'];
-        if (z.sicherung.includes(false)) return ['fehler', 'Eine Sicherung ist unterbrochen. Zum Ersetzen anklicken.'];
-        if (z.richtung > 0) return ['an', 'läuft rechts'];
-        if (z.richtung < 0) return ['an', 'läuft links'];
-        if (Math.abs(z.n) > 0) return ['', 'läuft aus'];
-        return ['', 'steht'];
-    }
-
     // Antrieb aus gespeicherten Daten prüfen und ergänzen
     const ROLLEN = { direkt: ['netz'], wende: ['netz', 'links'], sterndreieck: ['netz', 'stern', 'dreieck'] };
     function pruefeAntrieb(o, nr) {
@@ -336,30 +368,47 @@
             .map(d => Object.assign({ a: d.a, b: d.b }, isFinite(d.y) && d.y !== null ? { y: lage(d.y, 0) } : {}, isFinite(d.x) && d.x !== null ? { x: lage(d.x, 0) } : {}));
         return teile.length ? { teile, draehte } : null;
     }
-    // Meldung zu einem Motor im freien Plan
+    // Teile, die ohne Umweg über eine Schiene mit diesem Motor verbunden sind
+    const GRUPPEN = new WeakMap();
+    function gruppe(netz, id) {
+        let g = GRUPPEN.get(netz); if (!g) GRUPPEN.set(netz, g = {});
+        if (g[id]) return g[id];
+        const da = new Set([id]), wer = e => e.split(':')[0];
+        for (let neu = true; neu;) { neu = false; netz.draehte.forEach(d => { const a = wer(d.a), b = wer(d.b); if (!SCHIENEN.includes(a) && !SCHIENEN.includes(b) && da.has(a) !== da.has(b)) { da.add(a); da.add(b); neu = true; } }); }
+        return g[id] = netz.teile.filter(t => da.has(t.id));
+    }
+    // Meldung zu einem Motor: [Art, Text]
     function motorMeldung(netz, Z, t, netzDa) {
         const z = Z[t.id]; if (!netzDa || !z || !Z._) return ['', 'Anlage ist aus'];
+        const g = gruppe(netz, t.id), gibt = (art, f) => g.some(x => art.includes(x.art) && Z[x.id] && f(Z[x.id]));
         if (Z._.vorn) return ['fehler', 'Kurzschluss vor den Sicherungen: Zwei Leiter der Einspeisung sind direkt verbunden.'];
-        if (netz.teile.some(x => Z[x.id] && Z[x.id].grund === 'kurz')) return ['fehler', 'Kurzschluss: Zwei Außenleiter waren verbunden. Der Schutz hat ausgelöst.'];
+        if (gibt(['sicherung', 'schalter', 'relais'], x => x.grund === 'kurz')) return ['fehler', 'Kurzschluss: Zwei Außenleiter waren verbunden. Der Schutz hat ausgelöst.'];
         if (z.peFehlt) return ['fehler', 'Der Schutzleiter am Motor fehlt.'];
-        if (netz.teile.some(x => x.art === 'relais' && Z[x.id].ausgeloest) && z.verbunden) return ['fehler', 'Ein Motorschutzrelais hat ausgelöst, aber sein Hilfskontakt schaltet das Schütz nicht ab.'];
-        if (netz.teile.some(x => (x.art === 'schalter' || x.art === 'relais') && Z[x.id].ausgeloest) && !z.verbunden) return ['fehler', 'Der Motorschutz hat ausgelöst. Zum Rückstellen anklicken.'];
+        if (gibt(['relais'], x => x.ausgeloest) && z.verbunden) return ['fehler', 'Das Motorschutzrelais hat ausgelöst, aber sein Hilfskontakt schaltet das Schütz nicht ab.'];
+        if (gibt(['schalter', 'relais'], x => x.ausgeloest) && !z.verbunden) return ['fehler', 'Der Motorschutz hat ausgelöst. Zum Rückstellen anklicken.'];
         if (z.phaseFehlt) return ['fehler', Math.abs(z.n) > 60 ? 'Ein Außenleiter fehlt: Der Motor läuft weiter und nimmt zu viel Strom auf.' : 'Ein Außenleiter fehlt: Der Motor läuft nicht an.'];
         if (z.schief) return ['fehler', 'Die Stränge werden ungleich belastet: Ein Strang oder eine Verbindung ist unterbrochen.'];
         if (z.richtung) return ['an', z.richtung > 0 ? 'läuft rechts' : 'läuft links'];
+        if (gibt(['schalter'], x => !x.ein)) return ['', 'Der Motorschutzschalter ist aus.'];
+        if (gibt(['sicherung'], x => x.ganz.includes(false))) return ['fehler', 'Eine Sicherung ist unterbrochen. Zum Ersetzen anklicken.'];
         return ['', Math.abs(z.n) > 0 ? 'läuft aus' : 'steht'];
     }
 
-    const api = { pruefeNetz, motorMeldung, KLEMMEN, ANFANG, pruefeMotor: pruefeAntrieb, MOTOREN, ROLLEN, POLE, OBEN, UNTEN, SCHIENEN, LX, PLAN_Y, netzliste, simuliere, neuerZustand, schritt, schutzBedienen, hilfskontakt, meldung, einstellwert, pruefeAntrieb };
+    const api = { pruefeNetz, motorMeldung, KLEMMEN, ANFANG, pruefeMotor: pruefeAntrieb, MOTOREN, ROLLEN, POLE, OBEN, UNTEN, SCHIENEN, LX, PLAN_Y, netzliste, simuliere, neuerZustand, schritt, schutzBedienen, hilfskontakt, irWirksam, leiterstrom, widerstand, einstellwert, pruefeAntrieb };
     if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
     wurzel.Hauptstromkreis = api;
 
     // ---------- Oberfläche ----------
     const NS = 'http://www.w3.org/2000/svg';
-    let an = false, antriebe = [], bilder = {};
-    const zustaende = {};
-    let frei = null, freiZ = {};              // freier Plan aus dem Elektroplan-Editor (hauptplan.js), gilt statt der Antriebe
-    const zustand = a => zustaende[a.id] || (zustaende[a.id] = neuerZustand());
+    let an = false, antriebe = [];
+    let frei = null;                          // freier Plan aus dem Elektroplan-Editor (hauptplan.js), gilt statt der Antriebe
+    let gesamt = null, Z = {};                // Netz aller Antriebe; Zustand je Teil des geltenden Netzes
+    const netz = () => frei || gesamt || (gesamt = api.freiAusAntrieben());
+    const zustand = a => neuerZustand(Z, a.id + '.');
+    // Zustände von Teilen, die es nicht mehr gibt, vergessen
+    const aufraeumen = () => { const n = netz(), ids = new Set(n ? n.teile.map(t => t.id) : []); Object.keys(Z).forEach(k => { if (k !== '_' && !ids.has(k)) delete Z[k]; }); };
+    const teile = art => { const n = an && netz(); return n ? n.teile.filter(t => art.includes(t.art)) : []; };
+    const fehler = () => (wurzel.Hauptmessen ? wurzel.Hauptmessen.wirksam() : null);
     const dok = () => { try { return typeof _iecDoc === 'function' ? _iecDoc() : document; } catch (e) { return document; } };
     const aktiv = () => !!isSimulationActive;
     const zahl = (x, s) => x.toFixed(s).replace('.', (wurzel.currentLang === 'en') ? '.' : ',');
@@ -367,22 +416,19 @@
     const toast = (s, f) => { try { _showToast(s, f || '#e65100'); } catch (e) {} };
 
     // Simulation: Hilfskontakte vor der Logik, Motoren nach der Logik
-    const schutzteile = () => frei ? frei.teile.filter(t => t.art === 'schalter' || t.art === 'relais').map(t => ({ a: { schutz: t }, z: { get ausgeloest() { return !!(freiZ[t.id] || {}).ausgeloest; }, get schutzEin() { return !freiZ[t.id] || freiZ[t.id].ein; } } }))
-        : antriebe.map(a => ({ a, z: zustand(a) }));
     api.vorLogik = st => {
-        if (!an) return;
         const signal = {};      // mehrere Hilfskontakte am selben Eingang: in Reihe
-        schutzteile().forEach(({ a, z }) => {
-            const v = a.schutz.variable, x = hilfskontakt(a, z); if (!v || !(v in st)) return;
-            signal[v] = signal[v] === undefined ? x : (a.schutz.meldung === 'ausgeloest' ? signal[v] || x : signal[v] && x);
+        teile(['schalter', 'relais']).forEach(t => {
+            const z = Z[t.id] || ANFANG[t.art](), v = t.variable; if (!v || !(v in st)) return;
+            const x = hilfskontakt({ schutz: t }, z);
+            signal[v] = signal[v] === undefined ? x : (t.meldung === 'ausgeloest' ? signal[v] || x : signal[v] && x);
         });
         Object.assign(st, signal);
     };
     api.nachLogik = (st, ms) => {
-        if (!an) return;
-        if (frei) { simuliere(frei, freiZ, v => !!st[v], ms / 1000, aktiv()); if (wurzel.Hauptplan) wurzel.Hauptplan.anzeigen(st); return; }
-        antriebe.forEach(a => schritt(a, zustand(a), v => !!st[v], ms / 1000, aktiv()));
-        anzeigen(st);
+        if (!an || !netz()) return;
+        simuliere(netz(), Z, v => !!st[v], ms / 1000, aktiv(), fehler());
+        if (wurzel.Hauptplan) wurzel.Hauptplan.anzeigen(st);
     };
     /* 2D-Anlage: Band, Lüfter, Tor … hängen am Motor. Die Variable des Schützes gilt
      * dort als „Motor dreht in dieser Richtung“; bei der Wendeschaltung steht das
@@ -392,25 +438,22 @@
         if (!an || !MOTORTEILE.test(typ)) return st;
         const s = Object.create(st);
         const setze = (n, rechts, links) => { if (rechts && links) { s[rechts] = n > 0.3; s[links] = n < -0.3; } else if (rechts || links) s[rechts || links] = Math.abs(n) > 0.3; };
-        if (frei) frei.teile.forEach(t => { if (t.art === 'motor') setze(((freiZ[t.id] || {}).n || 0) / drehfeldzahl(t.motor.n), t.rechts, t.links); });
-        else antriebe.forEach(a => setze(zustand(a).n / drehfeldzahl(a.motor.n), a.schuetz.netz, a.schaltung === 'wende' ? a.schuetz.links : ''));
+        teile(['motor']).forEach(t => setze(((Z[t.id] || {}).n || 0) / drehfeldzahl(t.motor.n), t.rechts, t.links));
         return s;
     };
-    api.istHauptschuetz = v => an && (frei ? frei.teile.some(t => t.art === 'schuetz' && t.variable === v) : antriebe.some(a => Object.values(a.schuetz).includes(v)));
+    api.istHauptschuetz = v => teile(['schuetz']).some(t => t.variable === v);
     api.antriebe = () => antriebe;
     api.zustand = id => { const a = antriebe.find(x => x.id === id || x.name === id); return a ? zustand(a) : null; };
     api.sichtbar = () => an;
     api.frei = () => frei;
-    api.freiZustand = () => freiZ;
+    api.netz = netz;
+    api.zustaende = () => Z;
     // Freien Plan übernehmen (null = wieder die Antriebe). still: nur Lage geändert
-    api.freiSetzen = (netz, still) => {
-        const vorher = frei ? frei.teile.filter(t => t.art === 'schuetz').map(t => t.variable).join() : null;
-        frei = pruefeNetz(netz);
-        const ids = new Set(frei ? frei.teile.map(t => t.id) : []); Object.keys(freiZ).forEach(k => { if (k !== '_' && !ids.has(k)) delete freiZ[k]; });
-        if (!frei) freiZ = {}; else if (!an) an = true;
-        if (!frei && !antriebe.length) an = false;
-        const nachher = frei ? frei.teile.filter(t => t.art === 'schuetz').map(t => t.variable).join() : null;
-        knoepfe(); if (!still || vorher !== nachher) neuZeichnen(); sichern();
+    api.freiSetzen = (plan, still) => {
+        const spulen = () => (frei ? frei.teile.filter(t => t.art === 'schuetz').map(t => t.variable).join() : null), vorher = spulen();
+        frei = pruefeNetz(plan); aufraeumen();
+        if (frei) an = true; else if (!antriebe.length) an = false;
+        knoepfe(); if (!still || vorher !== spulen()) neuZeichnen(); sichern();
     };
     // Aus allen Antrieben einen freien Plan bauen (dieselbe Netzliste wie im Auto-Schaltplan)
     api.freiAusAntrieben = () => {
@@ -423,14 +466,16 @@
         return teile.length ? { teile, draehte } : null;
     };
 
-    api.exportieren = () => (antriebe.length || frei ? Object.assign({ v: 1, an, antriebe: JSON.parse(JSON.stringify(antriebe)) }, frei ? { frei: JSON.parse(JSON.stringify(frei)) } : {}) : null);
+    api.exportieren = () => (antriebe.length || frei ? Object.assign({ v: 1, an, antriebe: JSON.parse(JSON.stringify(antriebe)) }, frei ? { frei: JSON.parse(JSON.stringify(frei)) } : {}, wurzel.Hauptmessen && wurzel.Hauptmessen.exportieren() ? { suche: wurzel.Hauptmessen.exportieren() } : {}) : null);
     api.importieren = o => {
         const alt = JSON.stringify(api.exportieren());
         antriebe = o && Array.isArray(o.antriebe) ? o.antriebe.slice(0, 12).map((x, i) => pruefeAntrieb(x, i + 1)) : [];
         frei = pruefeNetz(o && o.frei);
         an = !!(o && o.an && (antriebe.length || frei));
+        gesamt = null; api._suche = (o && o.suche) || null;
+        if (wurzel.Hauptmessen) wurzel.Hauptmessen.importieren(api._suche);
         if (JSON.stringify(api.exportieren()) === alt) return;
-        Object.keys(zustaende).forEach(k => { delete zustaende[k]; }); freiZ = {};
+        Z = {};
         knoepfe(); neuZeichnen();
         if (wurzel.Hauptplan) wurzel.Hauptplan.neuLaden();
     };
@@ -438,10 +483,12 @@
         antriebe.forEach(a => {
             Object.keys(a.schuetz).forEach(k => { if (a.schuetz[k] === alt) a.schuetz[k] = neu; });
             if (a.schutz.variable === alt) a.schutz.variable = neu;
-            NETZE.delete(a);
         });
+        gesamt = null;
         if (frei) { frei.teile.forEach(t => ['variable', 'rechts', 'links'].forEach(k => { if (t[k] === alt) t[k] = neu; })); if (wurzel.Hauptplan) wurzel.Hauptplan.neuLaden(); }
     };
+    api.neuZeichnen = () => { neuZeichnen(); };
+    api.sichern = () => sichern();
     function neuZeichnen() {
         try { if (currentGraph) { drawCircuitPlan(currentGraph, globalInputs, globalOutputs, true); runSimulationTick(); } } catch (e) { console.warn('Hauptstromkreis', e); }
     }
@@ -451,6 +498,8 @@
         const k = an ? 'iec_haupt_on' : 'iec_haupt_off';
         b.style.backgroundColor = an ? '#c0392b' : '#555';
         b.setAttribute('data-i18n', k); try { b.textContent = t(k); } catch (e) {}
+        const m = dok().getElementById('btn-haupt-messen'); if (m) m.style.display = an ? '' : 'none';
+        if (!an && wurzel.Hauptmessen) wurzel.Hauptmessen.umschalten(false);
     }
     api.umschalten = wert => {
         if (!an && !antriebe.length && !frei && wert !== false) { dialog(); return; }
@@ -460,7 +509,6 @@
 
     // ---------- Zeichnen ----------
     const TINTE = '#000', AN = 'var(--circuit-active, #f58231)';
-    const Y = { L: [0, 20, 40], PE: 60, F: 112, S: 178, ab: [226, 238, 250], K: 300, um: [342, 354, 366], R: 392, M: 474 };
     function pinsel(doc, g) {
         const el = (n, a, eltern) => { const e = doc.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); (eltern || g).appendChild(e); return e; };
         const p = {
@@ -472,7 +520,7 @@
         return p;
     }
     // Drei Schaltkontakte, gekuppelt. Rückgabe: setzen(zu)
-    function kontakte(p, xs, y, name, pins, art, titel, klick, variable) {
+    function kontakte(p, xs, y, name, pins, art, titel, variable) {
         const g = p.el('g', { 'data-hs-kontakt': name });
         const messer = xs.map((x, i) => {
             p.el('line', { x1: x, y1: y - 26, x2: x, y2: y - 13, stroke: TINTE, 'stroke-width': 2 }, g);
@@ -486,97 +534,10 @@
         const kuppl = p.el('line', { x1: xs[0] - 22, y1: y, x2: xs[2] - 6, y2: y, stroke: TINTE, 'stroke-width': 1.2, 'stroke-dasharray': '4 3' }, g);
         p.text(xs[0] - 26, y + 4, name, { a: 'end', b: true, in: g }); if (variable) p.text(xs[0] - 26, y + 17, '(' + variable + ')', { a: 'end', g: 10, f: '#555', in: g });
         if (titel) { const tt = p.el('title', {}, g); tt.textContent = titel; }
-        if (klick) { p.el('rect', { x: xs[0] - 60, y: y - 26, width: xs[2] - xs[0] + 72, height: 52, fill: 'transparent' }, g); g.style.cursor = 'pointer'; g.addEventListener('click', klick); }
         return zu => {
             messer.forEach((m, i) => { m.setAttribute('x2', zu ? xs[i] : xs[i] - 11); m.setAttribute('y2', zu ? y - 13 : y - 11); });
             kuppl.setAttribute('x2', zu ? xs[2] : xs[2] - 6);
         };
-    }
-    function klickSchutz(a) {
-        const r = schutzBedienen(a, zustand(a));
-        if (r === 'heiss') toast('Der Auslöser ist noch zu warm. Warte einen Moment und versuche es dann noch einmal.');
-        try { runSimulationTick(); } catch (e) {}
-    }
-    const BREITE = { direkt: 300, wende: 430, sterndreieck: 590 };
-    function zeichneAntrieb(doc, g, a, x0, nr, namen) {
-        const p = pinsel(doc, g), z = zustand(a), xs = [0, 40, 80].map(d => x0 + 110 + d), setzer = {}, sd = a.schaltung === 'sterndreieck';
-        const kz = v => (v ? String(namen[v] || v).split(' ')[0] : '?'), schalter = a.schutz.art === 'schalter';
-        const nF = '-FC' + (2 * nr - 1), nS = '-FC' + (2 * nr);
-        const pins = [['1', '2'], ['3', '4'], ['5', '6']];
-        // Abgang, Sicherungen
-        xs.forEach((x, i) => {
-            p.punkt(x, Y.L[i]); p.linie([[x, Y.L[i]], [x, Y.F - 14]], LX[i]);
-            const gs = p.el('g', { 'data-hs-sicherung': String(i) }); gs.style.cursor = 'pointer';
-            const kasten = p.el('rect', { x: x - 6, y: Y.F - 14, width: 12, height: 28, fill: '#fff', stroke: TINTE, 'stroke-width': 2 }, gs);
-            const faden = p.el('line', { x1: x, y1: Y.F - 14, x2: x, y2: Y.F + 14, stroke: TINTE, 'stroke-width': 1.5 }, gs);
-            p.el('rect', { x: x - 14, y: Y.F - 16, width: 28, height: 32, fill: 'transparent' }, gs);
-            const tt = p.el('title', {}, gs); tt.textContent = 'Sicherung: anklicken zum Unterbrechen oder Ersetzen';
-            gs.addEventListener('click', () => { z.sicherung[i] = !z.sicherung[i]; if (!z.sicherung.includes(false) && z.grund === 'kurz' && !z.ausgeloest) z.grund = ''; try { runSimulationTick(); } catch (e) {} });
-            (setzer.sicherung = setzer.sicherung || []).push(ganz => { faden.style.display = ganz ? '' : 'none'; kasten.setAttribute('stroke', ganz ? TINTE : '#c62828'); });
-        });
-        p.text(xs[0] - 26, Y.F + 4, nF, { a: 'end', b: true });
-        // Motorschutzschalter in der Zuleitung oder durchgehende Leitung
-        const klick = () => klickSchutz(a);
-        if (schalter) {
-            xs.forEach((x, i) => { p.linie([[x, Y.F + 14], [x, Y.S - 26]], 'F' + i); });
-            setzer.schutz = kontakte(p, xs, Y.S, nS, pins, 'schalter', 'Motorschutzschalter: anklicken zum Ein- und Ausschalten oder Rückstellen', klick);
-            // thermischer und magnetischer Auslöser
-            xs.forEach(x => p.linie([[x, Y.S + 13], [x, Y.S + 15], [x + 6, Y.S + 15], [x + 6, Y.S + 21], [x, Y.S + 21], [x, Y.S + 26]], null, 1.6));
-            p.text(xs[2] + 14, Y.S + 4, 'I> ' + zahl(a.schutz.ir, 1) + ' A', { g: 10, f: '#555' });
-        }
-        const obenAb = schalter ? Y.S + 26 : Y.F + 14;
-        xs.forEach((x, i) => p.linie([[x, obenAb], [x, Y.K - 26]], 'S' + i));
-        setzer.netz = kontakte(p, xs, Y.K, kz(a.schuetz.netz), pins, 'schuetz', '', null, a.schuetz.netz);
-        const zweig = (rolle, x2) => {      // Abzweig zum zweiten Schütz, oben gleich angeschlossen
-            x2.forEach((x, i) => { p.punkt(xs[i], Y.ab[i]); p.linie([[xs[i], Y.ab[i]], [x, Y.ab[i]], [x, Y.K - 26]], 'S' + i); });
-            setzer[rolle] = kontakte(p, x2, Y.K, kz(a.schuetz[rolle]), pins, 'schuetz', '', null, a.schuetz[rolle]);
-        };
-        const unten = schalter ? Y.M - 44 : Y.R - 14;
-        xs.forEach((x, i) => p.linie([[x, Y.K + 26], [x, unten]], OBEN[i]));
-        if (a.schaltung === 'wende') {
-            const x2 = xs.map(x => x + 165); zweig('links', x2);
-            // unten L1 und L3 getauscht
-            x2.forEach((x, i) => { const ziel = 2 - i; p.linie([[x, Y.K + 26], [x, Y.um[i]], [xs[ziel], Y.um[i]]], OBEN[ziel]); p.punkt(xs[ziel], Y.um[i]); });
-        }
-        if (!schalter) {
-            const gr = p.el('g', { 'data-hs-kontakt': nS }); gr.style.cursor = 'pointer';
-            p.el('rect', { x: xs[0] - 14, y: Y.R - 14, width: xs[2] - xs[0] + 34, height: 28, fill: '#fff', stroke: TINTE, 'stroke-width': 2 }, gr);
-            xs.forEach(x => p.el('polyline', { points: `${x},${Y.R - 14} ${x},${Y.R - 6} ${x + 8},${Y.R - 6} ${x + 8},${Y.R + 6} ${x},${Y.R + 6} ${x},${Y.R + 14}`, fill: 'none', stroke: TINTE, 'stroke-width': 1.6 }, gr));
-            p.text(xs[0] - 26, Y.R + 4, nS, { a: 'end', b: true, in: gr });
-            p.text(xs[2] + 26, Y.R + 4, zahl(a.schutz.ir, 1) + ' A', { g: 10, f: '#555', in: gr });
-            const tt = p.el('title', {}, gr); tt.textContent = 'Motorschutzrelais: anklicken zum Rückstellen'; gr.addEventListener('click', klick);
-            xs.forEach((x, i) => p.linie([[x, Y.R + 14], [x, Y.M - 44]], OBEN[i]));
-        }
-        // Motor
-        const xm = xs[1], r = 32, gm = p.el('g', { 'data-hs-motor': a.name });
-        const rand = d => Math.sqrt(Math.max(0, r * r - d * d));
-        xs.forEach((x, i) => { p.linie([[x, Y.M - 44], [xm + (i - 1) * 20, Y.M - 34], [xm + (i - 1) * 20, Y.M - rand((i - 1) * 20)]], OBEN[i]); p.text(x + 5, Y.M - 46, OBEN[i], { g: 9, f: '#666' }); });
-        const kreis = p.el('circle', { cx: xm, cy: Y.M, r, fill: '#fff', stroke: TINTE, 'stroke-width': 2 }, gm);
-        p.text(xm, Y.M + 1, 'M', { a: 'middle', g: 17, b: true, in: gm }); p.text(xm, Y.M + 17, '3~', { a: 'middle', g: 12, in: gm });
-        const pfeil = p.el('path', { d: '', fill: 'none', stroke: AN, 'stroke-width': 3, 'stroke-linecap': 'round' }, gm);
-        p.text(xs[0] - 26, Y.M + 4, a.name, { a: 'end', b: true, in: gm });
-        const xPE = x0 + BREITE[a.schaltung] - 50;
-        const yPE = Y.M; p.punkt(xPE, Y.PE);
-        p.el('polyline', { points: `${xPE},${Y.PE} ${xPE},${yPE} ${xm + r},${yPE}`, fill: 'none', stroke: TINTE, 'stroke-width': 2, 'stroke-dasharray': '10 4 2 4' });
-        let yText = Y.M + 54;
-        if (sd) {
-            const xS = xs.map(x => x + 155), xD = xs.map(x => x + 310), yu = [Y.M + 62, Y.M + 74, Y.M + 86], yS = Y.M + 130;
-            zweig('dreieck', xD);
-            xs.forEach((x, i) => {
-                const k = UNTEN[i], xx = xm + (i - 1) * 20;
-                p.linie([[xx, Y.M + rand((i - 1) * 20)], [xx, Y.M + 34], [x, Y.M + 44], [x, yu[i]], [xD[i], yu[i]], [xD[i], Y.K + 26]], k);
-                p.text(x + 5, Y.M + 56, k, { g: 9, f: '#666' });
-                p.punkt(xS[i], yu[i]); p.linie([[xS[i], yu[i]], [xS[i], yS - 26]], k);
-            });
-            setzer.stern = kontakte(p, xS, yS, kz(a.schuetz.stern), pins, 'schuetz', '', null, a.schuetz.stern);
-            p.linie([[xS[0], yS + 26], [xS[0], yS + 34], [xS[2], yS + 34], [xS[2], yS + 26]]); p.linie([[xS[1], yS + 26], [xS[1], yS + 34]]);
-            yText = Y.M + 190;
-        }
-        const m = a.motor, xT = xs[0] - 90;
-        p.text(xT, yText, `${zahl(m.P, m.P % 1 ? (m.P * 10 % 1 ? 2 : 1) : 0)} kW · ${m.U} V · ${zahl(m.I, 1)} A · ${Math.round(m.n)} 1/min`, { g: 11, f: '#444' });
-        const werte = p.text(xT, yText + 18, '', { g: 12, b: true }), hinweis = [0, 1, 2].map(i => p.text(xT, yText + 36 + i * 15, '', { g: 12 }));
-        bilder[a.id] = { a, p, setzer, kreis, pfeil, werte, hinweis, xm, r, breite: BREITE[a.schaltung] };
-        return yText + 70;
     }
     // Langen Hinweis auf bis zu drei Zeilen verteilen
     function zeilen(s, max) {
@@ -584,59 +545,17 @@
         return aus;
     }
     const uebersetzt = s => { try { return wurzel.currentLang === 'en' && wurzel.VALIS_EN ? wurzel.VALIS_EN.t(s) || s : s; } catch (e) { return s; } };
-    // Leitungsname der Zeichnung in der Netzliste
-    const klemme = (a, k) => /^L/.test(k) ? k : /^F/.test(k) ? 'F:' + POLE[+k[1]][1] : /^S/.test(k) ? (a.schutz.art === 'schalter' ? 'S:' : 'F:') + POLE[+k[1]][1] : 'M:' + k;
-    function anzeigen(st) {
-        const da = aktiv();
-        Object.values(bilder).forEach(b => {
-            const a = b.a, z = zustand(a);
-            b.setzer.sicherung.forEach((f, i) => f(z.sicherung[i]));
-            if (b.setzer.schutz) b.setzer.schutz(z.schutzEin);
-            Object.keys(a.schuetz).forEach(k => b.setzer[k] && b.setzer[k](!!st[a.schuetz[k]]));
-            b.p.teile.forEach(e => {
-                const k = e.getAttribute('data-hs-knoten'), knoten = z.Z._ && z.Z._.w(klemme(a, k)), heiss = da && z.Z._ && (z.Z._.spannung.has(knoten) || z.Z._.strom.has(knoten)) ? '1' : '0';
-                if (e.getAttribute('data-hs-an') === heiss) return;
-                e.setAttribute('data-hs-an', heiss); e.setAttribute('stroke', heiss === '1' ? AN : TINTE);
-            });
-            const dreht = Math.abs(z.n) > 20, r = b.r + 9, y = Y.M;
-            b.kreis.setAttribute('stroke', dreht ? AN : TINTE);
-            // Drehrichtung auf die Welle gesehen: rechts = im Uhrzeigersinn
-            const v = z.n > 0 ? 1 : -1, xb = b.xm - Math.sqrt(r * r - 400), y2 = y - v * 20;
-            b.pfeil.setAttribute('d', dreht ? `M ${xb} ${y + v * 20} A ${r} ${r} 0 0 ${v > 0 ? 1 : 0} ${xb} ${y2} l -8 ${v * 2} M ${xb} ${y2} l 1 ${v * 9}` : '');
-            const [art, txt] = meldung(a, z, v2 => !!st[v2], da), i = Math.max(...z.i);
-            const w = da && (z.verbunden || dreht) ? `${Math.round(Math.abs(z.n) / 5) * 5} 1/min · ${zahl(i, 1)} A` : '';
-            if (b.werte.textContent !== w) b.werte.textContent = w;
-            const text = uebersetzt(txt);
-            if (b.txt !== text) {
-                b.txt = text; const zl = zeilen(text, Math.floor(b.breite / 7));
-                b.hinweis.forEach((h, j) => { h.textContent = zl[j] || ''; h.setAttribute('fill', art === 'fehler' ? '#c62828' : (art === 'an' ? '#2e7d32' : '#555')); });
-            }
-        });
-    }
 
     // Nach jedem Auto-Schaltplan: eigenes Bild darunter setzen und den Kontaktspiegel ergänzen
     api.zeichnen = (content, info, namen) => {
-        bilder = {};
-        if (!an || !content || !(antriebe.length || frei)) return;
+        if (!an || !content || !netz() || !wurzel.Hauptplan) return;
         const doc = content.ownerDocument;
         const oben = (info.fluidHoehe || 0) + Math.max(info.unten || 0, info.last ? info.last.offset + (info.yBot || 500) + 40 : 0) + 90;
         const g = doc.createElementNS(NS, 'g'); g.setAttribute('class', 'circ-haupt'); g.setAttribute('data-teil', 'haupt'); g.setAttribute('transform', `translate(40, ${oben})`);
         content.appendChild(g);
-        if (frei) {
-            const m = wurzel.Hauptplan ? wurzel.Hauptplan.imAutoplan(doc, g, namen || {}) : { breite: 0, hoehe: 0 };
-            info.haupt = { breite: m.breite, hoehe: m.hoehe, oben };
-            spiegel(content, doc);
-            return;
-        }
-        const p = pinsel(doc, g), breite = antriebe.reduce((s, a) => s + BREITE[a.schaltung], 0) + 40;
-        p.text(-15, -34, '— Hauptstromkreis (3/PE ~ 50 Hz 400 V) —', { g: 12, b: true, f: '#888' });
-        LX.forEach((l, i) => { const e = p.linie([[20, Y.L[i]], [breite, Y.L[i]]], null, 2.5); e.setAttribute('data-hs-schiene', l); p.text(12, Y.L[i] + 4, l, { a: 'end', b: true }); });
-        p.el('line', { x1: 20, y1: Y.PE, x2: breite, y2: Y.PE, stroke: TINTE, 'stroke-width': 2, 'stroke-dasharray': '10 4 2 4' }); p.text(12, Y.PE + 4, 'PE', { a: 'end', b: true });
-        let x = 40, unten = 0;
-        antriebe.forEach((a, i) => { unten = Math.max(unten, zeichneAntrieb(doc, g, a, x, i + 1, namen || {})); x += BREITE[a.schaltung]; });
-        info.haupt = { breite, hoehe: unten, oben };
+        const m = wurzel.Hauptplan.imAutoplan(doc, g, namen || {});
+        info.haupt = { breite: m.breite, hoehe: m.hoehe, oben };
         spiegel(content, doc);
-        try { anzeigen(spsState); } catch (e) {}
     };
     // Hauptkontakte unter der Spule nennen (im Spiegel zuerst die Hauptkontakte)
     function spiegel(content, doc) {
@@ -738,7 +657,7 @@
             if (was === 'neu') { e = neu(); malen(); return; }
             if (was === 'liste') { e = null; malen(); return; }
             if (was === 'aendern') { e = JSON.parse(JSON.stringify(antriebe.find(a => a.id === nr))); malen(); return; }
-            if (was === 'loeschen') { antriebe = antriebe.filter(a => a.id !== nr); delete zustaende[nr]; if (!antriebe.length && !frei) an = false; knoepfe(); neuZeichnen(); sichern(); malen(); return; }
+            if (was === 'loeschen') { antriebe = antriebe.filter(a => a.id !== nr); gesamt = null; aufraeumen(); if (!antriebe.length && !frei) an = false; knoepfe(); neuZeichnen(); sichern(); malen(); return; }
             if (was === 'ok') {
                 lesen();
                 const gewaehlt = ROLLEN[e.schaltung].map(k => e.schuetz[k]), zeige = s => { box.querySelector('[data-hs-fehler]').textContent = s; };
@@ -758,7 +677,7 @@
     function setzen(o) {
         const a = pruefeAntrieb(o, antriebe.length + 1), i = antriebe.findIndex(x => x.id === a.id);
         if (i < 0) antriebe.push(a); else antriebe[i] = a;
-        delete zustaende[a.id]; an = true;
+        gesamt = null; ['F', 'S', 'M'].forEach(k => { delete Z[a.id + '.' + k]; }); an = true;
         Object.values(a.schuetz).forEach(alsSchuetz); alsHilfskontakt(a.schutz.variable);
         knoepfe(); neuZeichnen(); sichern();
         return a;

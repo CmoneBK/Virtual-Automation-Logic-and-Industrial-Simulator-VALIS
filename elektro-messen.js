@@ -828,6 +828,7 @@
     // Schnittstelle
     // ------------------------------------------------------------
     window.ElMessen = {
+        ui: { h, s, css, ziehbar, piep, zuSvg },     // Bausteine des Messgeräts, auch für den Hauptstromkreis (hauptmessen.js)
         umschalten, fehlersucheUmschalten,
         modell: () => modell(),
         neuAufbauen: () => { cacheVer = null; return modell(); },

@@ -113,6 +113,43 @@ const nahe = (n, ist, soll, tol) => ok(`${n} = ${+soll.toFixed(4)}`, ist != null
   await page.evaluate(() => { const B = GrundlagenE.brett('wechsel'); B.aufgabeLaden(0); B.vorlage('rlc'); B.setzen({ an: true, werte: { C1: 2.2e-5 } }); B.messen('V', 'L1a', 'L1b'); });
   await bild(page, 'wechsel');
 
+  console.log('Drehstrom');
+  await page.click('#ge-fenster [data-bereich="dreh"]'); await w(200);
+  const d = await page.evaluate(() => {
+    const B = GrundlagenE.brett('dreh'), r = {};
+    B.aufgabeLaden(0); B.vorlage('stern'); r.stromlos = B.zustand().an; B.setzen({ an: true });
+    r.uL = B.messen('V', 'L1', 'L2').wert; r.uS = B.messen('V', 'Z1a', 'Z1b').wert; r.i = B.messen('Z', 0).wert; r.iN = B.messen('Z', 6).wert; r.e = B.ergebnis();
+    B.setzen({ schalter: { S1: false } }); r.ohneN = B.ergebnis();
+    B.aufgabeLaden(1); B.vorlage('dreieck'); B.setzen({ an: true }); r.dL = B.messen('Z', 0).wert; r.dE = B.ergebnis();
+    // Strangstrom: Messgerät zwischen Strangende und nächstem Strang
+    B.setzen({ kabel: [['L1', 'Z1a'], ['L2', 'Z2a'], ['L3', 'Z3a'], ['Z2b', 'Z3a'], ['Z3b', 'Z1a']] }); r.dS = B.messen('A', 'Z1b', 'Z2a').wert;
+    B.messen('V', 'L1', 'L2'); r.offenDreieck = B.ergebnis().iLeiter;
+    B.aufgabeLaden(2); B.vorlage('stern'); B.setzen({ an: true }); r.uN = B.messen('Z', 6).wert;
+    B.setzen({ schalter: { S1: false } }); r.u1 = B.messen('V', 'Z1a', 'Z1b').wert; r.u2 = B.messen('V', 'Z2a', 'Z2b').wert;
+    // Motor cos φ 0,8, ein Strang unterbrochen, Kurzschluss, Ω
+    B.setzen({ werte: { Z1: 100, Z2: 100, Z3: 100, cos: 0.8 }, schalter: { S1: true } }); r.m = B.ergebnis();
+    B.setzen({ werte: { Z3: 0 } }); r.unter = B.ergebnis();
+    B.setzen({ an: false }); r.ohm = B.messen('O', 'Z1a', 'Z1b').wert; r.ohmAb = B.messen('O', 'Z3a', 'Z3b').text;
+    B.setzen({ kabel: [['L1', 'L2']], an: true }); r.kurz = B.zustand().ausgeloest;
+    return r;
+  });
+  ok('Vorlage schaltet das Netz aus', d.stromlos === false);
+  await aufgabeAmBrett('dreh', 0, { 'U Außenleiter': d.uL, 'U Strang': d.uS, 'I Außenleiter': d.i, P: d.e.P });
+  nahe('Stern symmetrisch: Neutralleiter stromlos', d.iN, 0, 0.001); nahe('… ohne N ändert sich nichts', d.ohneN.uStrang[1], d.e.uStrang[1], 0.01);
+  await aufgabeAmBrett('dreh', 1, { 'I Strang': d.dS, 'I Außenleiter': d.dL, P: d.dE.P });
+  nahe('Dreieck: dreifache Leistung', d.dE.P / d.e.P, 3, 0.03);
+  nahe('Offenes Dreieck: L3 führt weiter √3 · Strangstrom', d.offenDreieck[2], 6.9, 0.05); nahe('… L1 nur noch einen Strangstrom', d.offenDreieck[0], 3.984, 0.03);
+  await aufgabeAmBrett('dreh', 2, { IN: d.uN, 'UZ1 ohne N': d.u1, 'UZ2 ohne N': d.u2 });
+  nahe('Motor cos φ 0,8: P = √3 · U · I · cos φ', d.m.P, Math.sqrt(3) * d.m.uLeiter[0] * d.m.iLeiter[0] * 0.8, 1); ok('… Blindleistung induktiv', d.m.Q > 0);
+  nahe('Strang unterbrochen: kein Strom in L3', d.unter.iLeiter[2], 0, 0.001); nahe('… dafür im Neutralleiter', d.unter.iN, 2.3, 0.02);
+  nahe('Ω am Motorstrang: Wirkanteil', d.ohm, 80); ok('Ω am unterbrochenen Strang: OL', d.ohmAb === 'OL'); ok('Kurzschluss L1-L2 löst aus', d.kurz);
+  await page.evaluate(() => { const B = GrundlagenE.brett('dreh'); B.aufgabeLaden(2); B.vorlage('stern'); B.setzen({ an: true, schalter: { S1: false }, ansicht: { werte: true } }); });
+  await page.click(sicht + '[data-w="kabel"]'); await page.locator(sicht + '.ge-kabel').first().dispatchEvent('click');
+  ok('Umstecken unter Spannung wird verweigert', await page.evaluate(() => GrundlagenE.brett('dreh').zustand().kabel.length === 8) && /ausschalten/.test(await page.textContent(sicht + '.ge-hinw')));
+  await bild(page, 'dreh');
+  await page.evaluate(() => { const B = GrundlagenE.brett('dreh'); B.aufgabeLaden(1); B.vorlage('dreieck'); B.setzen({ an: true, ansicht: { linien: 'strom' } }); B.messen('Z', 0); });
+  await bild(page, 'dreh-dreieck');
+
   console.log('Englisch');
   const en = await seite('en');
   await en.evaluate(() => GrundlagenE.oeffnen('wechsel')); await en.waitForTimeout(500);
@@ -120,7 +157,7 @@ const nahe = (n, ist, soll, tol) => ok(`${n} = ${+soll.toFixed(4)}`, ist != null
   for (const id of await en.evaluate(() => [...document.querySelectorAll('#ge-fenster [data-bereich]')].map(b => b.dataset.bereich).filter(b => b !== 'gleich'))) {
     const reste = new Set();
     await en.evaluate(b => GrundlagenE.oeffnen(b), id);
-    const sammeln = async () => { await en.waitForTimeout(150); (await en.evaluate(([re, s]) => {
+    const sammeln = async () => { await en.waitForTimeout(60); (await en.evaluate(([re, s]) => {
       const R = new RegExp(re), o = [], wz = document.querySelector(s), t = document.createTreeWalker(wz, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
       for (let n = t.nextNode(); n; n = t.nextNode()) { const v = n.nodeType === 3 ? n.nodeValue : n.getAttribute('title'); if (v && R.test(v)) o.push(v.trim().replace(/\s+/g, ' ').slice(0, 160)); }
       return o;
@@ -130,7 +167,7 @@ const nahe = (n, ist, soll, tol) => ok(`${n} = ${+soll.toFixed(4)}`, ist != null
     for (const sel of ['[data-auf]', '[data-modus]', '[data-v]']) for (let i = 0; i < await en.locator(s + sel).count(); i++) { await en.locator(s + sel).nth(i).click(); await sammeln(); }
     await en.click(s + '[data-a="netz"]'); await sammeln();
     for (const m of await en.evaluate(s => [...document.querySelectorAll(s + '[data-modus]')].map(b => b.dataset.modus), s)) {
-      await en.evaluate(([b, m]) => { const B = GrundlagenE.brett(b); B.messen(m, m === 'Z' ? 0 : 'A1', 'B1'); }, [id, m]); await sammeln();
+      await en.evaluate(([b, m]) => { const B = GrundlagenE.brett(b); B.setzen({ ansicht: { werte: true } }); B.messen(m, m === 'Z' ? 0 : 'A1', 'B1'); }, [id, m]); await sammeln();
       if (m !== 'O') { await en.click(s + '[data-a="pruefen"]'); await sammeln(); }
     }
     ok(id + ': keine deutschen Reste', reste.size === 0, [...reste].join(' | '));

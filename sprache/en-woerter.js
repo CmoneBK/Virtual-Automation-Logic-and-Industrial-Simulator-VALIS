@@ -10715,3 +10715,34 @@ VALIS_EN.dazu({
 "✓ I Außenleiter": "✓ I line", "✗ I Außenleiter": "✗ I line", "✓ I Strang": "✓ I phase", "✗ I Strang": "✗ I phase",
 "✓ UZ1 ohne N": "✓ UZ1 without N", "✗ UZ1 ohne N": "✗ UZ1 without N", "✓ UZ2 ohne N": "✓ UZ2 without N", "✗ UZ2 ohne N": "✗ UZ2 without N"
 });
+
+// Hauptstromkreis im Elektroplan-Editor (hauptplan.js)
+VALIS_EN.dazu({
+"Hauptkontakte Schütz": "Contactor main contacts",
+"Drehstrommotor": "Three-phase motor",
+"Abzweig": "Branch",
+"Sicherungen": "Fuses",
+"Die Stränge werden ungleich belastet: Ein Strang oder eine Verbindung ist unterbrochen.": "The windings are loaded unevenly: a winding or a connection is open.",
+"Kurzschluss vor den Sicherungen: Zwei Leiter der Einspeisung sind direkt verbunden.": "Short circuit upstream of the fuses: two supply conductors are directly connected.",
+"Kurzschluss: Zwei Außenleiter waren verbunden. Der Schutz hat ausgelöst.": "Short circuit: two line conductors were connected. The protection has tripped.",
+"Der Schutzleiter am Motor fehlt.": "The protective conductor at the motor is missing.",
+"Ein Motorschutzrelais hat ausgelöst, aber sein Hilfskontakt schaltet das Schütz nicht ab.": "An overload relay has tripped, but its auxiliary contact does not switch off the contactor.",
+"Im Elektroplan-Editor gibt es einen frei verdrahteten Hauptstromkreis. Er gilt statt dieser Antriebe.": "The circuit diagram editor contains a freely wired main circuit. It is used instead of these drives.",
+"Mit Entf löschen. Die waagerechte Strecke lässt sich verschieben.": "Delete with Del. The horizontal section can be moved.",
+"Ziehe Bauteile auf die Fläche. Verbinde Klemmen, indem du von einer Klemme zur nächsten ziehst. Leitungen enden auch auf L1, L2, L3, N und PE oder auf einer anderen Leitung.": "Drag components onto the canvas. Connect terminals by dragging from one terminal to the next. Wires can also end on L1, L2, L3, N and PE or on another wire.",
+"Bei laufender Anlage schaltest du Sicherungen und Motorschutz mit einem Klick.": "While the system is running, click fuses and motor protection to operate them.",
+"Aus Antrieben": "From drives",
+"Aus den Antrieben im Dialog einen fertigen Plan zeichnen, den du dann ändern kannst": "Draw a complete diagram from the drives in the dialog, which you can then change",
+"Den ganzen Hauptstromkreis löschen": "Delete the entire main circuit",
+"Den ganzen Hauptstromkreis löschen?": "Delete the entire main circuit?",
+"Den gezeichneten Hauptstromkreis durch die Antriebe aus dem Dialog ersetzen?": "Replace the drawn main circuit with the drives from the dialog?",
+"Zwischen Steuerstromkreis und Hauptstromkreis wechseln: Sicherungen, Motorschutz, Hauptkontakte und Drehstrommotor frei verdrahten": "Switch between control circuit and main circuit: wire fuses, motor protection, main contacts and three-phase motor freely",
+"Ausgang der Spule": "Output of the coil",
+"Brücken im Klemmkasten": "Links in the terminal box",
+"keine (sechs Klemmen)": "none (six terminals)",
+"Sternschaltung": "Star connection",
+"Dreieckschaltung": "Delta connection",
+"2D-Anlage: Rechtslauf wirkt wie": "2D system: clockwise acts like",
+"2D-Anlage: Linkslauf wirkt wie": "2D system: counterclockwise acts like",
+"keine Verbindung": "no connection"
+});

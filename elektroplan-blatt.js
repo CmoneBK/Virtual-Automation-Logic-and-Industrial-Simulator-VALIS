@@ -142,6 +142,9 @@
     function drucken(direkt) {
         const los = () => {
             const f = B().format(), liste = blaetter({ format: f, erstes: 1 });
+            // frei verdrahteter Hauptstromkreis (hauptplan.js) auf eigenem Blatt
+            const H = window.Hauptstromkreis, c = H && H.frei() && _iecDoc().getElementById('circuit-content'), haupt = c && H.blatt(c);
+            if (haupt) liste.push(haupt);
             if (!liste.length) { try { _showToast && _showToast('Der Elektroplan ist leer.', '#e65100'); } catch (e) {} return null; }
             const html = B().dokument({ titel: 'Elektroplan', format: f, blaetter: B().rendern(liste, { format: f, sf: B().schriftfeld() }) });
             if (!B().drucken(html, window)) { try { _showToast && _showToast('Das Druckfenster wurde blockiert. Bitte Pop-ups für VALIS erlauben.', '#e65100'); } catch (e) {} }

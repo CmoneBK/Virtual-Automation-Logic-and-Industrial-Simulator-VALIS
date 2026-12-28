@@ -17,7 +17,7 @@
     'use strict';
     const NS = 'http://www.w3.org/2000/svg';
     const SPALTE_SOLL = 110;          // ein Strang ist im Auto-Schaltplan 100 … 140 Einheiten breit
-    const AUSBLENDEN = '.circ-dropzone,.circ-dropzone-label,.circ-del-rung-btn,.circ-pfadnr,.circ-titel,.circ-blatt-overlay,[id^="svg-pan-zoom"]';
+    const AUSBLENDEN = '.circ-dropzone,.circ-dropzone-label,.circ-del-rung-btn,.circ-pfadnr,.circ-titel,.circ-blatt-overlay,.circ-haupt,.circ-hs-spiegel,[id^="svg-pan-zoom"]';
     // Druckfarben wie im bisherigen PDF-Export: schwarz auf weiß
     const DRUCK_CSS = `text{font-family:'Segoe UI',Tahoma,sans-serif;fill:#222}
 .circ-component{fill:#fff;stroke:#333;stroke-width:1.5px}.circ-wire{fill:none;stroke:#333;stroke-width:2px;stroke-linecap:round;stroke-linejoin:round}
@@ -195,7 +195,7 @@ rect,line,path,polyline,circle{stroke-linecap:round;stroke-linejoin:round}.circ-
                 // Ausdehnung des Fluidteils im lebenden Bild (Kinder vor dem Elektro-Teil)
                 const lebend = teile(auf.content).el;
                 let r = [Infinity, Infinity, -Infinity, -Infinity];
-                sichtbar(svg, () => [...auf.content.children].filter(c => c !== lebend).forEach(c => {
+                sichtbar(svg, () => [...auf.content.children].filter(c => c !== lebend && !c.matches('.circ-haupt')).forEach(c => {
                     let bb = null; try { bb = c.getBBox(); } catch (e) {}
                     if (!bb || (!bb.width && !bb.height)) return;
                     // Gruppen mit translate (Fluidplan-Bild): getBBox liefert lokale Lage
@@ -224,6 +224,9 @@ rect,line,path,polyline,circle{stroke-linecap:round;stroke-linejoin:round}.circ-
                         inhalt: B().svgAusschnitt(innen + rand, bl.von, auf.y0, bd.A.S, f, ' data-schaltplan-blatt="' + nr + '"', bl.bis - bl.von) });
                 });
             });
+            // Hauptstromkreis (hauptstromkreis.js) auf eigenem Blatt
+            const haupt = window.Hauptstromkreis && window.Hauptstromkreis.blatt(auf.content);
+            if (haupt) liste.push(haupt);
             return liste;
         });
     }

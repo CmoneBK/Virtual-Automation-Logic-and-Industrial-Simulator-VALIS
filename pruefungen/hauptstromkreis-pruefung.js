@@ -101,7 +101,10 @@ async function browserteil() {
   ok('Spulen verweisen auf die Hauptkontakte', r.sp.length === 2 && /1–6: -MA/.test(r.sp[0]), r.sp.join(' | '));
   ok('Hilfskontakt ist ein rastender Kontakt', r.ct === 'schalter', r.ct);
   console.log('Browser: Simulation');
-  const druecken = async k => { await page.evaluate(v => { spsState[v] = true; }, k); await w(250); await page.evaluate(v => { spsState[v] = false; }, k); };
+  // Taster halten, bis die Simulation zwei Schritte gerechnet hat (auch auf einem langsamen Rechner)
+  await page.evaluate(() => { const alt = Hauptstromkreis.nachLogik; window._schritte = 0; Hauptstromkreis.nachLogik = (...a) => { window._schritte++; return alt(...a); }; });
+  const schritte = async n => { const z = await page.evaluate(() => window._schritte); await page.waitForFunction(x => window._schritte >= x, z + n); };
+  const druecken = async k => { await page.evaluate(v => { spsState[v] = true; }, k); await schritte(2); await page.evaluate(v => { spsState[v] = false; }, k); await schritte(2); };
   await page.evaluate(() => { if (!isSimulationActive) toggleSimulation(); }); await w(200);
   await druecken('S2'); await w(1500);
   r = await page.evaluate(() => { const c = _iecDoc().getElementById('circuit-content'); return { n: Hauptstromkreis.zustand('a1').n, f: spsState.F1, t: c.querySelector('.circ-haupt').textContent, heiss: c.querySelectorAll('[data-hs-an="1"]').length }; });
@@ -114,7 +117,7 @@ async function browserteil() {
   await page.evaluate(() => { const g = [..._iecDoc().querySelectorAll('.circ-haupt [data-hs-kontakt^="-FC"]')][0]; g.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); await w(400);
   r = await page.evaluate(() => [spsState.F1, spsState.LINKS, Hauptstromkreis.zustand('a1').schutzEin]);
   ok('Motorschutzschalter aus: Hilfskontakt schaltet das Schütz ab', r[0] === false && r[1] === false && r[2] === false, r.join());
-  await page.evaluate(() => { const g = _iecDoc().querySelector('.circ-haupt [data-hs-sicherung="1"]'); g.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); await w(200);
+  await page.evaluate(() => { const g = _iecDoc().querySelector('.circ-haupt [data-hp-pol="1"]'); g.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); await w(200);
   ok('Sicherung lässt sich unterbrechen', await page.evaluate(() => Hauptstromkreis.zustand('a1').sicherung[1] === false));
   console.log('Browser: Speichern, Drucken, Umbenennen, Englisch');
   r = await page.evaluate(() => { const st = JSON.parse(JSON.stringify(getFactoryStateObj().hauptstrom)); Hauptstromkreis.importieren(null); const leer = [Hauptstromkreis.antriebe().length, _iecDoc().querySelectorAll('.circ-haupt').length, iecSymMap.RECHTS]; Hauptstromkreis.importieren(st); return { leer, wieder: JSON.stringify(Hauptstromkreis.exportieren()) === JSON.stringify(st), n: _iecDoc().querySelectorAll('.circ-haupt').length }; });

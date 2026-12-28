@@ -80,7 +80,8 @@ const ok = (n, g, d) => { console.log(`  ${g ? '✓' : '✗'} ${n}${d !== undefi
     // Fehler: Kabel zur Spule gebrochen
     const kab = await page.evaluate(([k]) => ElMessen.modell().kabel.find(c => c.b === k.a || c.a === k.a).id, [K]);
     await page.evaluate(([id]) => ElMessen.setzen('K:' + id, 'ab'), [kab]);
-    await page.evaluate(() => setTaster('START', true)); await w(400);
+    await page.evaluate(() => setTaster('START', true));
+    await page.waitForFunction(id => { const c = ElMessen.modell().kabel.find(c => c.id === id); return [c.a, c.b].some(x => Math.abs(ElMessen.spannung(x) - 24) < 0.01); }, kab, { timeout: 5000 }).catch(() => {}); await w(200);
     r = await page.evaluate(([k]) => ({ a1: ElMessen.spannung(k.a), k1: !!spsState.K1, h1: !!spsState.H1 }), [K]);
     ok('Ader zur Spule gebrochen: A1 ohne Spannung, K1 und H1 bleiben aus', Math.abs(r.a1) < 0.01 && !r.k1 && !r.h1, JSON.stringify(r));
     const kabEnde = await page.evaluate(([id]) => { const c = ElMessen.modell().kabel.find(c => c.id === id); return [c.a, c.b, ElMessen.spannung(c.a), ElMessen.spannung(c.b)]; }, [kab]);

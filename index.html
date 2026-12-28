@@ -46,7 +46,7 @@
     <script src="vendor/svg-pan-zoom.min.js"></script>
     <script src="vendor/qrcode.min.js"></script>
     <script src="vendor/lz-string.min.js"></script>
-    <script src="sprache/sprache-en.js?v=20261228e"></script>
+    <script src="sprache/sprache-en.js?v=20261228f"></script>
     <script src="sprache/erklaer-en.js?v=20261118a"></script>
     <style>
         body { 
@@ -3512,6 +3512,7 @@
                         <button id="btn-toggle-dual" class="btn-export" title="Getrennte Stromkreise — trennt Steuer- (24V DC) von Lastkreis (230V AC) visuell durch eigene Sammelschienen. Industrie-typische Darstellung. Achtung: 230V ist NUR didaktisch — am realen FESTO-Lehrkasten arbeitet niemand mit 230V (rote Warnung wird eingeblendet)." style="background-color: #555; border: 1px solid #333;" onclick="toggleDualCircuit()" data-i18n="iec_dual_off">⚡ Getrennte Stromkreise: AUS</button>
                         <button id="btn-toggle-haupt" class="btn-export" title="Hauptstromkreis — zeichnet unter dem Steuerstromkreis L1, L2, L3 und PE mit Sicherungen, Motorschutz, den Hauptkontakten der Schütze und dem Drehstrommotor. Beim ersten Einschalten legst du den Antrieb an." style="background-color: #555; border: 1px solid #333;" onclick="window.Hauptstromkreis &amp;&amp; window.Hauptstromkreis.umschalten()" data-i18n="iec_haupt_off">🌀 Hauptstromkreis: AUS</button>
                         <button id="btn-haupt-antriebe" class="btn-export" title="Antriebe im Hauptstromkreis anlegen, ändern oder löschen: Schaltung, Schütze, Motor und Motorschutz." style="background-color: #607d8b; border: 1px solid #455a64;" onclick="window.Hauptstromkreis &amp;&amp; window.Hauptstromkreis.dialog()" data-i18n="iec_haupt_antriebe">⚙️ Antriebe …</button>
+                        <button id="btn-haupt-messen" class="btn-export" title="Multimeter und Fehlersuche im Hauptstromkreis: Spannung, Strom mit der Zange, Drehfeld und Durchgang" style="display:none; background-color: #00838f; border: 1px solid #006064;" onclick="window.hauptMessenUmschalten && window.hauptMessenUmschalten()" data-i18n="iec_haupt_messen">🩺 Hauptstromkreis messen</button>
                         <button id="btn-toggle-details" class="btn-export" title="Detail-Stufe der Bauteil-Beschriftung durchschalten: ALLE (Variablen + IEC-Norm-Label wie -SJ1, -KF1) → REDUZIERT (nur IEC-Label) → AUS (nackte Symbole). Für Einsteiger ALLE, für professionelle Pläne REDUZIERT/AUS." style="background-color: #911eb4; border: 1px solid #333;" onclick="toggleDetails()" data-i18n="iec_det_all">🏷️ Details: ALLE</button>
                     </div>
                     <button id="btn-pneu-options" data-vi="@opt-pneu" class="btn-export" title="Pneumatik-Optionen ein-/ausklappen — zusätzliche Anzeige-Optionen für pneumatische Schaltpläne (Druckwerte, Strömungspfeile, Ventil-Stellungs-Indikatoren). Nur relevant, wenn pneumatische Komponenten im Spiel sind." style="background-color: #607d8b; border: 1px solid #455a64;" onclick="togglePneuOptions()">Pneumatik-Optionen</button>
@@ -6649,6 +6650,7 @@ const aktiv = resolveLinked(obj, spsState);
                 "iec_haupt_off": "🌀 Hauptstromkreis: AUS",
                 "iec_haupt_on":  "🌀 Hauptstromkreis: AN",
                 "iec_haupt_antriebe": "⚙️ Antriebe …",
+                "iec_haupt_messen": "🩺 Hauptstromkreis messen",
                 "iec_dual_off": "⚡ Getrennte Stromkreise: AUS",
                 "iec_dual_on":  "⚡ Getrennte Stromkreise: AN",
                 "iec_label_control": "Steuerstromkreis",
@@ -7106,6 +7108,7 @@ Du musst exakt dieses JSON-Format ausgeben. Der Logik-Code kommt als einzelner S
                 "iec_haupt_off": "🌀 Main Circuit: OFF",
                 "iec_haupt_on":  "🌀 Main Circuit: ON",
                 "iec_haupt_antriebe": "⚙️ Drives …",
+                "iec_haupt_messen": "🩺 Measure main circuit",
                 "iec_dual_off": "⚡ Split Circuits: OFF",
                 "iec_dual_on":  "⚡ Split Circuits: ON",
                 "iec_label_control": "Control Circuit",
@@ -29486,6 +29489,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 case 'fluid_fehler':    return 'Fehler im Fluidplan finden';
                 case 'fluid_kennlinie': return 'Kennlinie aufnehmen';
                 case 'el_fehler':       return 'Fehler in der Elektrik finden';
+                case 'haupt_fehler':    return 'Fehler im Hauptstromkreis finden';
                 default:                return cond.type;
             }
         }
@@ -29510,6 +29514,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 case 'fluid_fehler':    return 'Fluidplan: alle versteckten Fehler gefunden';
                 case 'fluid_kennlinie': return 'Fluidplan: Kennlinie ' + (cond.ventil ? 'von ' + cond.ventil + ' ' : 'eines Proportionalventils ') + 'aufgenommen';
                 case 'el_fehler':       return 'Elektrik: alle versteckten Fehler im Steckaufbau gefunden';
+                case 'haupt_fehler':    return 'Hauptstromkreis: alle versteckten Fehler gefunden';
                 default:                return '';
             }
         }
@@ -30302,6 +30307,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                     case 'fluid_fehler':    return !!(window.Fluidplan && window.Fluidplan.fehlerGefunden());
                     case 'fluid_kennlinie': return !!(window.Fluidplan && window.Fluidplan.kennlinieAufgenommen(cond.ventil || ''));
                     case 'el_fehler':       return !!(window.ElMessen && window.ElMessen.fehlerGefunden());
+                    case 'haupt_fehler':    return !!(window.Hauptmessen && window.Hauptmessen.gefunden());
                     case 'component_type':  return (componentTypes[cond.variable] || 'taster') === cond.compType;
                     case 'logic_equivalent': {
                         const _refCode = (cond.refCode || '').trim();
@@ -30568,6 +30574,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
             { value:'fluid_fehler',    group:'Aufbau & Zuordnung',    label:'Fluidplan: alle versteckten Fehler gefunden', nurFluidplan: true },
             { value:'fluid_kennlinie', group:'Aufbau & Zuordnung',    label:'Fluidplan: Kennlinie eines Proportionalventils aufgenommen', nurFluidplan: true },
             { value:'el_fehler',       group:'Aufbau & Zuordnung',    label:'Elektrik: alle versteckten Fehler im Steckaufbau gefunden' },
+            { value:'haupt_fehler',    group:'Aufbau & Zuordnung',    label:'Hauptstromkreis: alle versteckten Fehler gefunden' },
             // Analogwerte & Regler
             { value:'analog_wert',     group:'Analogwerte & Regler',  label:'Analogwert ist größer/kleiner/etwa gleich' },
             { value:'analog_band',     group:'Analogwerte & Regler',  label:'Regelgröße bleibt X s im Toleranzband' },
@@ -30590,6 +30597,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
             component_type:  'Erfüllt, wenn der gewählten Variable der angegebene Bauteiltyp zugewiesen ist (z. B. „A_MOTOR" ist ein Motor, nicht eine LED). Der Typ wird im Sim-Panel per Klick auf die Variable gewählt.',
             factory_object:  'Erfüllt, wenn in der 2D-Anlage ein Objekt des gewählten Bauteils steht, das mit der angegebenen Variable verknüpft ist (Rechtsklick auf das Objekt → Variable zuweisen).',
             el_fehler:       'Erfüllt, sobald im Steckaufbau alle versteckten elektrischen Fehler gemeldet und per „Befund prüfen“ bestätigt sind. Die Fehler baut die Lehrkraft im Steckaufbau ein (🔍 Fehlersuche: Buchse oder Kabel anklicken) und speichert die Anlage als Ausgangszustand der Aufgabe. Gemessen wird mit dem 🩺 Multimeter.',
+            haupt_fehler:    'Erfüllt, sobald alle versteckten Fehler im Hauptstromkreis gemeldet und per „Befund prüfen“ bestätigt sind. Die Fehler baut die Lehrkraft unter 🩺 Hauptstromkreis messen, Fehlersuche ein und speichert die Anlage als Ausgangszustand der Aufgabe.',
             fluid_kennlinie: 'Erfüllt, sobald im Fluidplan die Kennlinie eines Proportionalventils vollständig aufgenommen ist (Diagramm „Kennlinie“, Knopf „Kennlinie aufnehmen“ bei laufender Simulation). Im JSON der Aufgabe kann "ventil" das Kennzeichen eines bestimmten Ventils nennen.',
             fluid_fehler:    'Erfüllt, sobald im Fluidplan alle versteckten Fehler gemeldet und per „Befund prüfen“ bestätigt sind. Die Fehler baut die Lehrkraft im Fluidplan ein (🔍 Fehlersuche) und speichert die Anlage als Ausgangszustand der Aufgabe.',
             festo_train:     'Erfüllt, wenn im Steckaufbau-Panel der Trainingsmodus genutzt und der komplette Aufbau erfolgreich verkabelt wurde — also alle geforderten Kabel korrekt gesteckt sind.',
@@ -31574,6 +31582,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 fluid_fehler:    '{ }',
                 fluid_kennlinie: '{ "ventil": "-QM1" }',
                 el_fehler:       '{ }',
+                haupt_fehler:    '{ }',
                 analog_wert:     '{ "variable": "TEMP", "op": ">=", "value": 45, "tol": 1 }',
                 analog_band:     '{ "variable": "OELTEMP", "sollwert": 45, "tol": 2, "seconds": 60 }',
                 regler_parameter:'{ "variable": "VENTIL", "kpMin": 4, "kpMax": 12, "tnMin": 200, "tnMax": 900 }',
@@ -84189,9 +84198,10 @@ body.vi-aus .vi{display:none}body.vi-aus .vi-alt{position:static!important;width
 <script src="fluidplan.js?v=20261123g"></script>
 <script src="logo.js?v=20261123d"></script>
 <script src="elektro-netz.js?v=20261228a"></script>
-<script src="hauptstromkreis.js?v=20261228e"></script>
-<script src="hauptplan.js?v=20261228e"></script>
-<script src="elektro-messen.js?v=20261228a"></script>
+<script src="hauptstromkreis.js?v=20261228f"></script>
+<script src="hauptplan.js?v=20261228f"></script>
+<script src="elektro-messen.js?v=20261228f"></script>
+<script src="hauptmessen.js?v=20261228f"></script>
 <script src="grundlagen-elektro.js?v=20261228b"></script>
 <script src="grundlagen-elektro-bereiche.js?v=20261228c"></script>
 <script src="uebungsanlagen.js?v=20261115d"></script>

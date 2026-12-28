@@ -79,10 +79,13 @@ async function browserteil() {
   ok('Zehn Leitungen, Plan auch im Auto-Schaltplan, Schütz heißt -QA', r.n === 10 && r.frei && r.auto === 10 && /^-QA/.test(r.sym), JSON.stringify(r));
   console.log('Browser: Simulation');
   await page.evaluate(() => { spsState.F1 = true; if (!isSimulationActive) toggleSimulation(); }); await w(300);
-  const druecken = async k => { await page.evaluate(v => { spsState[v] = true; }, k); await w(250); await page.evaluate(v => { spsState[v] = false; }, k); };
+  // Taster halten, bis die Simulation zwei Schritte gerechnet hat (auch auf einem langsamen Rechner)
+  await page.evaluate(() => { const alt = Hauptstromkreis.nachLogik; window._schritte = 0; Hauptstromkreis.nachLogik = (...a) => { window._schritte++; return alt(...a); }; });
+  const schritte = async n => { const z = await page.evaluate(() => window._schritte); await page.waitForFunction(x => window._schritte >= x, z + n); };
+  const druecken = async k => { await page.evaluate(v => { spsState[v] = true; }, k); await schritte(2); await page.evaluate(v => { spsState[v] = false; }, k); await schritte(2); };
   const bis = async (f, ms = 6000) => { try { await page.waitForFunction(f, null, { timeout: ms }); return true; } catch (e) { return false; } };
   await druecken('S2');
-  ok('Motor läuft rechts, Anzeige im Editor', await bis(() => Hauptstromkreis.freiZustand().M1.n > 1400 && /läuft rechts/.test(document.querySelector('svg.hp-svg').textContent)));
+  ok('Motor läuft rechts, Anzeige im Editor', await bis(() => Hauptstromkreis.zustaende().M1.n > 1400 && /läuft rechts/.test(document.querySelector('svg.hp-svg').textContent)));
   await druecken('S1'); await w(300);
   // zwei Leitungen am Motor löschen und vertauscht neu ziehen
   const waehle = async e => page.evaluate(e => { const p = Hauptplan.plan(), i = p.draehte.findIndex(d => d.a === e || d.b === e), l = Hauptplan.weg(p, p.draehte[i]), s = document.querySelector('svg.hp-svg').getBoundingClientRect(); return [s.x + l[0][0], s.y + (l[0][1] + l[1][1]) / 2]; }, e);
@@ -92,10 +95,10 @@ async function browserteil() {
   r = await page.evaluate(() => { const p = Hauptplan.plan(); return p.draehte.slice(-2).map(d => Hauptplan.weg(p, d)).map(l => l[1][1]); });
   ok('Gekreuzte Leitungen liegen nicht aufeinander', r[0] !== r[1], r.join());
   await druecken('S2');
-  ok('Falsch verdrahtet: Motor läuft links', await bis(() => Hauptstromkreis.freiZustand().M1.n < -1400));
+  ok('Falsch verdrahtet: Motor läuft links', await bis(() => Hauptstromkreis.zustaende().M1.n < -1400));
   const fb = await page.evaluate(() => { const b = document.querySelector('svg.hp-svg [data-hp-pol="1"]').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; });
   await page.mouse.click(fb[0], fb[1]);
-  ok('Klick auf eine Sicherung unterbricht sie, Meldung am Motor', await bis(() => !Hauptstromkreis.freiZustand().F1.ganz[1] && /Außenleiter fehlt/.test(document.querySelector('svg.hp-svg').textContent)));
+  ok('Klick auf eine Sicherung unterbricht sie, Meldung am Motor', await bis(() => !Hauptstromkreis.zustaende().F1.ganz[1] && /Außenleiter fehlt/.test(document.querySelector('svg.hp-svg').textContent)));
   await page.mouse.click(fb[0], fb[1]); await w(200);
   console.log('Browser: Abzweig, Verschieben, Rückgängig');
   await setze('schuetz', 340, 270); const vor = await page.evaluate(() => Hauptplan.plan().draehte.length);
@@ -117,8 +120,11 @@ async function browserteil() {
   r = await page.evaluate(() => ({ t: Hauptplan.plan().teile.map(t => t.art).join(), q: Hauptplan.plan().teile.find(t => t.art === 'motor').rechts }));
   ok('„Aus Antrieben“ übernimmt Schutz, Schütz und Motor', r.t === 'sicherung,schalter,schuetz,motor' && r.q === 'RECHTS', JSON.stringify(r));
   await page.evaluate(() => { spsState.S1 = false; }); await druecken('S2'); await bis(() => spsState.F1 && spsState.RECHTS, 2000);
-  r = await bis(() => { const id = Hauptplan.plan().teile.find(t => t.art === 'motor').id; return Hauptstromkreis.freiZustand()[id].n > 1400 && Hauptstromkreis.fuer2D('conveyor', spsState).RECHTS === true; });
+  r = await bis(() => { const id = Hauptplan.plan().teile.find(t => t.art === 'motor').id; return Hauptstromkreis.zustaende()[id].n > 1400 && Hauptstromkreis.fuer2D('conveyor', spsState).RECHTS === true; });
   ok('Hilfskontakt des Motorschutzes und 2D-Anlage hängen am freien Plan', r);
+  { const id = await page.evaluate(() => Hauptplan.plan().teile.find(t => t.art === 'schalter').id), k = page.locator(`#hp-editor [data-hp-teil="${id}"]`), b = await k.boundingBox();
+    await page.mouse.click(b.x + b.width / 2 + 12, b.y + b.height / 2);
+    ok('Motorschutzschalter im Editor mit einem Klick aus, Schütz fällt ab', await bis(() => !Hauptstromkreis.zustaende()[Hauptplan.plan().teile.find(t => t.art === 'schalter').id].ein && !spsState.RECHTS)); }
   console.log('Browser: Editor im eigenen Fenster');
   { const pop = page.waitForEvent('popup', { timeout: 5000 }); await page.click('.panel-abk-btn[data-panel="circuit-editor-wrapper"]'); const ex = await pop; await w(1200);
     const n0 = await page.evaluate(() => Hauptplan.plan().teile.length), q = await ex.locator('[data-hp-neu="relais"]').boundingBox();
@@ -129,7 +135,7 @@ async function browserteil() {
     await ex.close({ runBeforeUnload: true }); await w(1500);
     ok('Zurück im Hauptfenster', await page.locator('#hp-editor').isVisible()); }
   await page.locator('#hp-editor [data-hp="leeren"]').click();
-  ok('Nach dem Leeren gelten wieder die Antriebe', await page.evaluate(() => Hauptstromkreis.frei() === null && _iecDoc().querySelectorAll('.circ-haupt').length === 1 && !_iecDoc().querySelector('[data-hp-linie]')));
+  ok('Nach dem Leeren gelten wieder die Antriebe', await page.evaluate(() => Hauptstromkreis.frei() === null && _iecDoc().querySelectorAll('.circ-haupt').length === 1 && _iecDoc().querySelectorAll('.circ-haupt [data-hp-teil]').length === 4 && Hauptstromkreis.zustaende().F1 === undefined));
   await page.locator('#ced-btn-haupt').click();
   ok('Zurück zum Steuerstromkreis', await page.locator('#ced-canvas-area').isVisible() && await page.locator('#ced-tool-wire').isVisible());
   const de = fs.readFileSync(path.join(WURZEL, 'sprache/en-woerter.js'), 'utf8'), q = fs.readFileSync(path.join(WURZEL, 'hauptplan.js'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/ \/\/ .*$/gm, '');

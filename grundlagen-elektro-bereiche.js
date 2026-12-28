@@ -1,9 +1,11 @@
 /* =====================================================================
  * VALIS – Grundlagen Elektrotechnik: weitere Bereiche des Messplatzes
  * ---------------------------------------------------------------------
- * Ergänzt das Fenster aus grundlagen-elektro.js um den Bereich
+ * Ergänzt das Fenster aus grundlagen-elektro.js um die Bereiche
  *   wechsel   Wechselstrom: R, L, C an einem Generator mit einstellbarer
  *             Frequenz; Effektivwerte, Zeigerbild, Linienbild, Leistung
+ *   dreh      Drehstrom: drei Stränge in Stern oder Dreieck, Neutralleiter
+ *             abklemmbar; Leiter- und Strangwerte, Neutralleiterstrom
  *
  * brett(def) baut ein Steckbrett mit Kabeln, Messspitzen, Stromzange,
  * Vorlagen und Aufgaben. Was einen Bereich ausmacht (Bauteile, Quelle,
@@ -47,7 +49,7 @@
         const [f, vor] = v >= 1000 ? [1e-3, 'k'] : v >= 1 || v === 0 ? [1, ''] : v >= 1e-3 ? [1e3, 'm'] : [1e6, 'µ'];
         return fmt(v * f, 2) + ' ' + vor + e;
     };
-    const auswahl = (B, k, liste, e) => `<select data-wert="${k}">${liste.map(v => `<option value="${v}"${B.Z.w[k] === v ? ' selected' : ''}>${einheit(v, e)}</option>`).join('')}</select>`;
+    const auswahl = (B, k, liste, e, namen) => `<select data-wert="${k}">${liste.map(v => `<option value="${v}"${B.Z.w[k] === v ? ' selected' : ''}>${namen && namen[v] || einheit(v, e)}</option>`).join('')}</select>`;
     const regler = (B, k, min, max, schritt, e) => `<input type="range" data-wert="${k}" min="${min}" max="${max}" step="${schritt}" value="${B.Z.w[k]}" style="width:100px"><input type="number" data-wert="${k}" min="${min}" max="${max}" step="${schritt}" value="${B.Z.w[k]}"> <span>${e}</span>`;
 
     // ---------- Bauteile zeichnen ----------
@@ -57,6 +59,12 @@
         r(p, x) { strich(p, `M${x} ${Y_A} V190 M${x} 250 V${Y_B}`); s('rect', { x: x - 11, y: 190, width: 22, height: 60, fill: '#fff', stroke: '#263238', 'stroke-width': 2 }, p); },
         spule(p, x) { strich(p, `M${x} ${Y_A} V190 ${'a7.5 7.5 0 0 1 0 15 '.repeat(4)} V${Y_B}`); },
         kondensator(p, x) { strich(p, `M${x} ${Y_A} V215 M${x} 225 V${Y_B}`); strich(p, `M${x - 15} 215 H${x + 15} M${x - 15} 225 H${x + 15}`, { 'stroke-width': 3 }); },
+        strang(p, x, t, B) {
+            const ab = !B.Z.w[t.id];
+            strich(p, ab ? `M${x} ${Y_A} V178 M${x} 186 V190 M${x} 250 V${Y_B}` : `M${x} ${Y_A} V190 M${x} 250 V${Y_B}`);
+            s('rect', { x: x - 13, y: 190, width: 26, height: 60, fill: ab ? '#ffcdd2' : '#fff', stroke: '#263238', 'stroke-width': 2 }, p);
+            [[t.klemmen[0], Y_A - 14], [t.klemmen[1], Y_B + 22]].forEach(([n, y]) => text(p, x - 24, y + 4, n, { fill: '#546e7a', 'font-size': 10 }));
+        },
         schalter(p, x, t, B) {
             const zu = B.Z.schalter[t.id];
             const g = s('g', { class: 'ge-schalter', 'data-s': t.id, style: 'cursor:pointer' }, p);
@@ -94,6 +102,12 @@
             if (l < 1.5) return;
             // Beschriftung hinter die Spitze, bei Überdeckung weiterrücken
             let tx = x2 + (x2 - x1) / l * 12, ty = y2 + (y2 - y1) / l * 11 + 4;
+            // Zeiger mit eigenem Anfangspunkt: neben die Mitte, vom Ursprung weg
+            if (q.von) {
+                const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, nx = -(y2 - y1) / l, ny = (x2 - x1) / l, w = nx * (mx - x0) + ny * (my - y0) < 0 ? -1 : 1;
+                tx = mx + w * nx * 18; ty = my + w * ny * 12 + 4;
+            }
+            ty = Math.min(H - 6, Math.max(12, ty));
             while (orte.some(o => Math.abs(o[0] - tx) < 24 && Math.abs(o[1] - ty) < 11)) ty += 11;
             orte.push([tx, ty]);
             text(svg, tx, ty, q.n, { fill: q.farbe, 'text-anchor': 'middle', 'font-weight': 'bold' });
@@ -357,6 +371,7 @@
             aufgabePruefen: (i, w) => pruefeFelder(def.aufgaben[i].felder, w),
             zustand: () => ({ an: Z.an, ausgeloest: Z.ausgeloest, werte: Object.assign({}, Z.w), schalter: Object.assign({}, Z.schalter), kabel: Z.kabel.map(k => [k.a, k.b]) }),
             setzen: o => {
+                Z.meldung = '';
                 Object.assign(Z.w, o.werte); Object.assign(Z.schalter, o.schalter); Object.assign(Z.ansicht, o.ansicht);
                 if (o.kabel) { Z.kabel = kabelListe(o.kabel); Z.zange = null; }
                 if (o.an != null) { Z.an = !!o.an; Z.ausgeloest = false; }
@@ -507,6 +522,112 @@
                 { titel: 'Blindleistung kompensieren', werte: { u: 24, f: 50, R1: 47, L1: 0.1, RW: 0, C1: 3.3e-5 },
                   text: 'R1 und L1 in Reihe sind der Verbraucher, C1 liegt über S1 parallel dazu (Vorlage „Kompensation“). Miss den Strom I des Generators und lies cos φ ab, erst ohne C1 (S1 offen), dann mit C1 (S1 zu).',
                   felder: [['I ohne C1', 'mA', i3 * 1000], ['cos φ ohne C1', '', 47 / z3], ['I mit C1', 'mA', s3 / 24 * 1000], ['cos φ mit C1', '', p3 / s3]] }
+            ];
+        })()
+    });
+
+    // =================================================================
+    // Drehstrom
+    // =================================================================
+    const D_TEILE = [['Z1', 250, 'U1', 'U2'], ['Z2', 350, 'V1', 'V2'], ['Z3', 450, 'W1', 'W2']].map(([id, x, k1, k2]) => ({ id, art: 'strang', x, name: id, klemmen: [k1, k2] })).concat({ id: 'S1', art: 'schalter', x: 590, name: 'S1' });
+    const STRAENGE = ['Z1', 'Z2', 'Z3'], D_FARBE = ['#6d4c41', '#212121', '#78909c'], D_BUNT = ['#c62828', '#2e7d32', '#6a1b9a'];
+    const D_Z = [46, 100, 230, 460, 0], LEITER = ['L1', 'L2', 'L3'];
+    // Alle Werte der Schaltung aus der gerechneten Lösung
+    function drehWerte(B) {
+        const L = B.L, u = LEITER.map(k => L.u(k)), iL = L.quelle.map(q => q.i);
+        const r = {
+            uLeiter: [C.minus(u[0], u[1]), C.minus(u[1], u[2]), C.minus(u[2], u[0])], uStrang: STRAENGE.map(k => L.spannung[k]),
+            iLeiter: iL, iStrang: STRAENGE.map(k => L.strom[k]), iN: iL.reduce((x, y) => C.plus(x, y), C.neu(0)), P: 0, Q: 0
+        };
+        L.quelle.forEach(q => { const l = N.leistung(q.u, q.i); r.P += l.P; r.Q += l.Q; });
+        r.S = Math.hypot(r.P, r.Q);
+        return r;
+    }
+    brett({
+        id: 'dreh', name: 'Drehstrom', stromlosStecken: true,
+        werte: { u: 230, Z1: 100, Z2: 100, Z3: 100, cos: 1 },
+        ansicht: { zeiger: 'u', linien: 'strang', werte: false },
+        teile: D_TEILE,
+        quelle: {
+            titel: 'Drehstromnetz und Stränge',
+            buchsen: [['L1', 90, 168, 'L1', D_FARBE[0]], ['L2', 90, 206, 'L2', D_FARBE[1]], ['L3', 90, 244, 'L3', D_FARBE[2]], ['N', 90, 282, 'N', '#1565c0']],
+            zeichnen(svg, B) {
+                const Z = B.Z, aus = !Z.an || Z.ausgeloest;
+                s('rect', { x: 20, y: 88, width: 140, height: 240, rx: 8, fill: '#37474f', stroke: '#263238' }, svg);
+                text(svg, 90, 106, 'Drehstromnetz', { 'text-anchor': 'middle', fill: '#fff', 'font-size': 13, 'font-weight': 'bold' });
+                s('rect', { x: 34, y: 114, width: 112, height: 28, rx: 3, fill: '#0b2e13' }, svg);
+                text(svg, 90, 133, Z.ausgeloest ? 'ÜBERLAST' : aus ? '-- V' : Z.w.u === 230 ? '230/400 V' : '24/42 V', { 'text-anchor': 'middle', fill: Z.ausgeloest ? '#ff5252' : aus ? '#2e7d32' : '#76ff03', 'font-size': 16, 'font-weight': 'bold' });
+                LEITER.concat('N').forEach((k, i) => text(svg, 110, 172 + i * 38, k, { fill: '#fff', 'font-size': 13, 'font-weight': 'bold' }));
+                text(svg, 90, 316, Z.an ? (Z.ausgeloest ? 'Sicherung ausgelöst' : 'ein') : 'aus', { 'text-anchor': 'middle', fill: '#b0bec5', 'font-size': 10 });
+            }
+        },
+        leitwert(t, B) { const z = B.Z.w[t.id]; return z ? C.durch(1, C.polar(z, Math.acos(B.Z.w.cos) * 180 / Math.PI)) : null; },
+        gleichLeitwert: (id, g, B) => typeof g === 'number' ? g : 1 / (B.Z.w[id] * B.Z.w.cos),
+        beschriftung: (t, B) => [B.Z.w[t.id] ? einheit(B.Z.w[t.id], 'Ω') : 'unterbrochen'],
+        rechne: rechneZeiger('N', B => { const d = N.drehstrom(B.Z.w.u); return LEITER.map(k => ({ p: k, m: 'N', u: d[k], ri: 0.05 })); }),
+        ueberlast: B => B.L.quelle.some(q => C.betrag(q.i) > 16),
+        modi: MODI_ZEIGER,
+        einstellen: B => `
+            <div class="ge-reihe">Netz ${auswahl(B, 'u', [230, 24], 'V', { 230: '230/400 V', 24: '24/42 V' })}</div>
+            <div class="ge-reihe">${STRAENGE.map(k => `<span>${k}</span> ${auswahl(B, k, D_Z, 'Ω', { 0: 'unterbrochen' })}`).join(' ')}</div>
+            <div class="ge-reihe">cos φ ${auswahl(B, 'cos', [1, 0.9, 0.8, 0.5], '', { 1: '1 (Heizung)', 0.9: '0,9 (Motor)', 0.8: '0,8 (Motor)', 0.5: '0,5 (Motor)' })}</div>
+            <div class="ge-hinw">An echten Anlagen vor dem Umstecken immer freischalten, gegen Wiedereinschalten sichern und Spannungsfreiheit feststellen.</div>`,
+        anzeige(B) {
+            const an = B.Z.ansicht.werte, knopf = `<div class="ge-reihe"><button type="button" data-ansicht="werte" class="${an ? 'an' : ''}">${an ? 'Werte ausblenden' : 'Werte einblenden'}</button></div>`;
+            if (!an) return `<h4>Alle Werte</h4>${knopf}<div>Erst selbst messen, dann hier vergleichen.</div>`;
+            const w = drehWerte(B), reihe = (n, z, e, k) => `<tr><td>${n}</td>${z.map((x, i) => `<td>${k ? `<small>${k[i]}</small> ` : ''}${fmt(C.betrag(x), e === 'V' ? 1 : 2)}</td>`).join('')}<td>${e}</td></tr>`;
+            const eine = (n, x, e, st) => `<tr><td>${n}</td><td colspan="3" style="text-align:right">${fmt(x, st)}</td><td>${e}</td></tr>`;
+            return `<h4>Alle Werte</h4>${knopf}<table class="ge-tab">
+              ${reihe('Außenleiter', w.uLeiter, 'V', ['L1-L2', 'L2-L3', 'L3-L1'])}${reihe('Strang', w.uStrang, 'V', STRAENGE)}
+              ${reihe('Außenleiter', w.iLeiter, 'A', LEITER)}${reihe('Strang', w.iStrang, 'A', STRAENGE)}${eine('Neutralleiter', C.betrag(w.iN), 'A', 2)}
+              ${eine('Wirkleistung', w.P, 'W', 0)}${eine('Blindleistung', w.Q, 'var', 0)}${eine('Scheinleistung', w.S, 'VA', 0)}</table>`;
+        },
+        ergebnis(B) { const w = drehWerte(B), b = l => l.map(C.betrag); return { uLeiter: b(w.uLeiter), uStrang: b(w.uStrang), iLeiter: b(w.iLeiter), iStrang: b(w.iStrang), iN: C.betrag(w.iN), P: w.P, Q: w.Q, S: w.S }; },
+        bilder: [
+            { id: 'zeiger', titel: 'Zeigerbild', breite: 260,
+              leiste: B => ['u', 'i'].map(k => `<button type="button" data-ansicht="zeiger" data-zu="${k}" class="${B.Z.ansicht.zeiger === k ? 'an' : ''}">${k === 'u' ? 'Spannungen' : 'Ströme'}</button>`).join(''),
+              zeichnen(svg, B) {
+                  const L = B.L, w = drehWerte(B), z = [];
+                  if (B.Z.ansicht.zeiger === 'u') {
+                      // Netz grau vom Neutralleiter aus, Strangspannungen an ihrer wahren
+                      // Lage: Stern (auch mit verschobenem Sternpunkt) oder Dreieck
+                      LEITER.forEach(k => z.push({ n: k, z: L.u(k), farbe: '#b0bec5', art: 'u' }));
+                      STRAENGE.forEach((k, i) => { if (C.betrag(w.iStrang[i]) > 1e-4) z.push({ n: 'U' + k, z: w.uStrang[i], von: L.u(k + 'b'), farbe: D_BUNT[i], art: 'u' }); });
+                  } else {
+                      LEITER.forEach((k, i) => { if (C.betrag(w.iLeiter[i]) > 1e-4) z.push({ n: 'I' + k, z: w.iLeiter[i], farbe: D_FARBE[i], art: 'i' }); });
+                      if (C.betrag(w.iN) > 1e-3) z.push({ n: 'IN', z: w.iN, farbe: '#1565c0', art: 'i' });
+                  }
+                  zeigerbild(svg, z);
+              } },
+            { id: 'linien', titel: 'Linienbild', breite: 470,
+              leiste: B => `<select data-ansicht="linien">${[['strang', 'Strangspannungen'], ['leiter', 'Außenleiterspannungen'], ['strom', 'Ströme in den Außenleitern']].map(([k, n]) => `<option value="${k}"${B.Z.ansicht.linien === k ? ' selected' : ''}>${n}</option>`).join('')}</select>`,
+              zeichnen(svg, B) {
+                  const w = drehWerte(B), a = B.Z.ansicht.linien;
+                  const k = a === 'strang' ? w.uStrang.map((z, i) => ({ n: 'u' + STRAENGE[i], farbe: D_BUNT[i], art: 'u', w: sinus(z) }))
+                      : a === 'leiter' ? w.uLeiter.map((z, i) => ({ n: 'u' + ['L1-L2', 'L2-L3', 'L3-L1'][i], farbe: D_FARBE[i], art: 'u', w: sinus(z) }))
+                      : w.iLeiter.map((z, i) => ({ n: 'i' + LEITER[i], farbe: D_FARBE[i], art: 'i', w: sinus(z) })).concat({ n: 'iN', farbe: '#1565c0', art: 'i', w: sinus(w.iN) });
+                  linienbild(svg, k, 0.02);
+              } }
+        ],
+        vorlagen: [
+            { id: 'stern', name: 'Stern mit N', schalter: { S1: true }, kabel: [['L1', 'Z1a'], ['L2', 'Z2a'], ['L3', 'Z3a'], ['Z1b', 'B2'], ['Z2b', 'B3'], ['Z3b', 'B4'], ['N', 'S1a'], ['S1b', 'B5']] },
+            { id: 'dreieck', name: 'Dreieck', kabel: [['L1', 'Z1a'], ['L2', 'Z2a'], ['L3', 'Z3a'], ['Z1b', 'Z2a'], ['Z2b', 'Z3a'], ['Z3b', 'Z1a']] }
+        ],
+        aufgaben: (() => {
+            const uL = 230 * Math.sqrt(3);
+            // Unsymmetrische Last 46/230/230 Ω: mit N ist IN = I1 − I2, ohne N
+            // liegt der Sternpunkt bei (5 − 1)/7 · 230 V auf der Seite von L1
+            const us = 230 * 4 / 7;
+            return [
+                { titel: 'Sternschaltung', werte: { u: 230, Z1: 100, Z2: 100, Z3: 100, cos: 1 },
+                  text: 'Schalte die drei Stränge in Stern an 230/400 V, den Sternpunkt über S1 an N. Miss die Spannung zwischen zwei Außenleitern, die Spannung an einem Strang und den Strom in einem Außenleiter. Berechne die Wirkleistung P. Öffne S1: Ändert sich etwas?',
+                  felder: [['U Außenleiter', 'V', uL], ['U Strang', 'V', 230], ['I Außenleiter', 'A', 2.3], ['P', 'W', 3 * 230 * 2.3]] },
+                { titel: 'Dreieckschaltung', werte: { u: 230, Z1: 100, Z2: 100, Z3: 100, cos: 1 },
+                  text: 'Schalte dieselben Stränge in Dreieck. Miss den Strom in einem Strang und den Strom in einem Außenleiter (Stromzange). Berechne die Wirkleistung P und vergleiche sie mit der Sternschaltung.',
+                  felder: [['I Strang', 'A', uL / 100], ['I Außenleiter', 'A', uL / 100 * Math.sqrt(3)], ['P', 'W', 3 * uL * uL / 100]] },
+                { titel: 'Neutralleiter unterbrochen', werte: { u: 230, Z1: 46, Z2: 230, Z3: 230, cos: 1 },
+                  text: 'Sternschaltung mit ungleichen Strängen: Miss den Strom IN im Neutralleiter. Öffne dann S1 und miss die Spannungen an Z1 und Z2. Was bedeutet das für Geräte, die für 230 V gebaut sind?',
+                  felder: [['IN', 'A', 4], ['UZ1 ohne N', 'V', 230 - us], ['UZ2 ohne N', 'V', Math.hypot(115 + us, uL / 2)]] }
             ];
         })()
     });

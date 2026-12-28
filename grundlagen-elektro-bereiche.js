@@ -1,0 +1,513 @@
+/* =====================================================================
+ * VALIS – Grundlagen Elektrotechnik: weitere Bereiche des Messplatzes
+ * ---------------------------------------------------------------------
+ * Ergänzt das Fenster aus grundlagen-elektro.js um den Bereich
+ *   wechsel   Wechselstrom: R, L, C an einem Generator mit einstellbarer
+ *             Frequenz; Effektivwerte, Zeigerbild, Linienbild, Leistung
+ *
+ * brett(def) baut ein Steckbrett mit Kabeln, Messspitzen, Stromzange,
+ * Vorlagen und Aufgaben. Was einen Bereich ausmacht (Bauteile, Quelle,
+ * Rechnung, Messarten, Diagramme), steht in seiner Beschreibung def.
+ *
+ * Rechenmodell: Kabel und geschlossene Schalter haben 1 mΩ. So ist auch
+ * der Strom in jedem einzelnen Kabel bestimmt, und die Stromzange kann ihn
+ * messen. Verteilerleisten sind ein Knoten. Rechenkern: elektro-netz.js.
+ *
+ * Für Prüfungen und Lektionen: GrundlagenE.brett('wechsel').setzen({ … }).
+ * Prüfung: pruefungen/messplatz-bereiche-pruefung.js
+ * ===================================================================== */
+(function () {
+    'use strict';
+    const G = window.GrundlagenE, N = window.ElNetz;
+    if (!G || !N || G.brett) return;
+    const { h, s, fmt, pruefeFelder, FARBEN, R_AMP, R_VOLT } = G.werk, { C } = N;
+    const G_KABEL = 1000;                    // 1 mΩ
+    const Y_A = 150, Y_B = 290;
+    const BRETTER = {};
+
+    const CSS = `
+    #ge-fenster .ge-links{flex:1;min-width:0;display:flex;flex-direction:column;background:#eceff1;overflow:auto}
+    #ge-fenster .ge-links>svg{display:block;flex:1 1 300px;min-height:280px;width:100%}
+    #ge-fenster .ge-bilder{display:flex;gap:6px;padding:6px;border-top:1px solid #b0bec5;background:#cfd8dc}
+    #ge-fenster .ge-bild{background:#fff;border-radius:4px;min-width:0;color:#263238;display:flex;flex-direction:column}
+    #ge-fenster .ge-bild .ge-reihe{margin:3px 5px;min-height:24px}
+    #ge-fenster .ge-bild h5{margin:0 6px 0 0;font-size:12px;color:#00695c}
+    #ge-fenster .ge-bild svg{display:block;width:100%}
+    #ge-fenster table.ge-tab{border-collapse:collapse;width:100%}
+    #ge-fenster table.ge-tab td{padding:1px 3px;border-bottom:1px solid #37474f}
+    #ge-fenster table.ge-tab td:last-child{text-align:right;font-family:monospace;font-size:13px;color:#b9f6ca;white-space:nowrap}
+    #ge-fenster .ge-reihe input[type=number]{width:62px}`;
+
+    // ---------- Zahlen anzeigen ----------
+    const volt = u => fmt(u, 2) + ' V';
+    const ampere = i => Math.abs(i) < 1 ? fmt(i * 1000, 1) + ' mA' : fmt(i, 3) + ' A';
+    const ohm = r => r >= 1000 ? fmt(r / 1000, 3) + ' kΩ' : fmt(r, 1) + ' Ω';
+    // Beschriftung einer Auswahl: Wert in Grundeinheiten → „220 mH“, „4,7 µF“
+    const einheit = (v, e) => {
+        const [f, vor] = v >= 1000 ? [1e-3, 'k'] : v >= 1 || v === 0 ? [1, ''] : v >= 1e-3 ? [1e3, 'm'] : [1e6, 'µ'];
+        return fmt(v * f, 2) + ' ' + vor + e;
+    };
+    const auswahl = (B, k, liste, e) => `<select data-wert="${k}">${liste.map(v => `<option value="${v}"${B.Z.w[k] === v ? ' selected' : ''}>${einheit(v, e)}</option>`).join('')}</select>`;
+    const regler = (B, k, min, max, schritt, e) => `<input type="range" data-wert="${k}" min="${min}" max="${max}" step="${schritt}" value="${B.Z.w[k]}" style="width:100px"><input type="number" data-wert="${k}" min="${min}" max="${max}" step="${schritt}" value="${B.Z.w[k]}"> <span>${e}</span>`;
+
+    // ---------- Bauteile zeichnen ----------
+    const text = (p, x, y, t, a) => { const e = s('text', Object.assign({ x, y, fill: '#263238', 'font-size': 11 }, a), p); e.textContent = t; return e; };
+    const strich = (p, d, a) => s('path', Object.assign({ d, fill: 'none', stroke: '#263238', 'stroke-width': 2 }, a), p);
+    const ZEICHEN = {
+        r(p, x) { strich(p, `M${x} ${Y_A} V190 M${x} 250 V${Y_B}`); s('rect', { x: x - 11, y: 190, width: 22, height: 60, fill: '#fff', stroke: '#263238', 'stroke-width': 2 }, p); },
+        spule(p, x) { strich(p, `M${x} ${Y_A} V190 ${'a7.5 7.5 0 0 1 0 15 '.repeat(4)} V${Y_B}`); },
+        kondensator(p, x) { strich(p, `M${x} ${Y_A} V215 M${x} 225 V${Y_B}`); strich(p, `M${x - 15} 215 H${x + 15} M${x - 15} 225 H${x + 15}`, { 'stroke-width': 3 }); },
+        schalter(p, x, t, B) {
+            const zu = B.Z.schalter[t.id];
+            const g = s('g', { class: 'ge-schalter', 'data-s': t.id, style: 'cursor:pointer' }, p);
+            s('rect', { x: x - 20, y: 185, width: 40, height: 70, fill: 'transparent' }, g);
+            strich(g, `M${x} ${Y_A} V200 M${x} 240 V${Y_B}`);
+            strich(g, `M${x} 240 L${zu ? x : x - 16} ${zu ? 200 : 203}`, { 'stroke-width': 3 });
+        }
+    };
+
+    // ---------- Diagramme ----------
+    // Aufrunden auf 1, 2, 5 · 10ⁿ für die Achsen
+    const rund = v => { if (!(v > 1e-9)) return 1; const z = Math.pow(10, Math.floor(Math.log10(v))); return [1, 2, 5, 10].map(f => f * z).find(x => x >= v * 0.999); };
+    function pfeil(p, x1, y1, x2, y2, farbe, strichel) {
+        const l = Math.hypot(x2 - x1, y2 - y1); if (l < 1.5) return;
+        const ex = (x2 - x1) / l, ey = (y2 - y1) / l, k = Math.min(9, l * 0.6), bx = x2 - ex * k, by = y2 - ey * k;
+        strich(p, `M${x1} ${y1} L${bx} ${by}`, Object.assign({ stroke: farbe, 'stroke-width': 2.2 }, strichel ? { 'stroke-dasharray': '5 3' } : {}));
+        s('path', { d: `M${x2} ${y2} L${bx - ey * 4} ${by + ex * 4} L${bx + ey * 4} ${by - ex * 4} Z`, fill: farbe }, p);
+    }
+    /* Zeigerbild: [{ n, z, von, farbe, art: 'u' | 'i' }], von = Anfangspunkt
+     * (Zeiger, sonst Ursprung). Spannungen und Ströme haben eigene Maßstäbe. */
+    function zeigerbild(svg, zeiger) {
+        svg.innerHTML = '';
+        const B = 260, H = 190, x0 = B / 2, y0 = H / 2;
+        strich(svg, `M8 ${y0} H${B - 8} M${x0} 6 V${H - 6}`, { stroke: '#cfd8dc', 'stroke-width': 1 });
+        const mass = {}, null0 = C.neu(0);
+        ['u', 'i'].forEach(art => {
+            const m = Math.max(0, ...zeiger.filter(q => q.art === art).map(q => Math.max(C.betrag(C.plus(q.von || null0, q.z)), C.betrag(q.von || null0))));
+            mass[art] = m > 1e-9 ? (art === 'u' ? 78 : 56) / m : 0;
+        });
+        const orte = [];
+        zeiger.forEach(q => {
+            const m = mass[q.art], v = q.von || null0, e = C.plus(v, q.z);
+            const x1 = x0 + v.re * m, y1 = y0 - v.im * m, x2 = x0 + e.re * m, y2 = y0 - e.im * m, l = Math.hypot(x2 - x1, y2 - y1);
+            pfeil(svg, x1, y1, x2, y2, q.farbe, q.art === 'i');
+            if (l < 1.5) return;
+            // Beschriftung hinter die Spitze, bei Überdeckung weiterrücken
+            let tx = x2 + (x2 - x1) / l * 12, ty = y2 + (y2 - y1) / l * 11 + 4;
+            while (orte.some(o => Math.abs(o[0] - tx) < 24 && Math.abs(o[1] - ty) < 11)) ty += 11;
+            orte.push([tx, ty]);
+            text(svg, tx, ty, q.n, { fill: q.farbe, 'text-anchor': 'middle', 'font-weight': 'bold' });
+        });
+    }
+    /* Linienbild einer Periode: [{ n, farbe, art: 'u' | 'i' | 'p', w: [Werte] }],
+     * dauer = Periodendauer in s. Links Volt, rechts Ampere. */
+    function linienbild(svg, kurven, dauer) {
+        svg.innerHTML = '';
+        const X0 = 44, X1 = 432, YM = 104, HOCH = 70;
+        const max = {};
+        ['u', 'i', 'p'].forEach(a => { max[a] = rund(Math.max(0, ...kurven.filter(k => k.art === a).map(k => Math.max(...k.w.map(Math.abs))))); });
+        for (const q of [-1, -0.5, 0, 0.5, 1]) {
+            const y = YM - q * HOCH;
+            strich(svg, `M${X0} ${y} H${X1}`, { stroke: q ? '#e0e0e0' : '#78909c', 'stroke-width': 1 });
+            if (kurven.some(k => k.art === 'u')) text(svg, X0 - 4, y + 3, fmt(q * max.u, 2), { 'text-anchor': 'end', 'font-size': 9 });
+            if (kurven.some(k => k.art === 'i')) text(svg, X1 + 4, y + 3, fmt(q * max.i * (max.i < 1 ? 1000 : 1), 2), { 'font-size': 9 });
+        }
+        if (kurven.some(k => k.art === 'u')) text(svg, X0 - 4, 24, 'V', { 'text-anchor': 'end', 'font-size': 10 });
+        if (kurven.some(k => k.art === 'i')) text(svg, X1 + 4, 24, max.i < 1 ? 'mA' : 'A', { 'font-size': 10 });
+        for (let q = 0; q <= 4; q++) {
+            const x = X0 + (X1 - X0) * q / 4;
+            strich(svg, `M${x} ${YM - HOCH} V${YM + HOCH}`, { stroke: '#e0e0e0', 'stroke-width': 1 });
+            text(svg, x, 188, fmt(dauer * 1000 * q / 4, 2) + (q === 4 ? ' ms' : ''), { 'text-anchor': 'middle', 'font-size': 9 });
+        }
+        let lx = X0 + 4;
+        kurven.forEach(k => {
+            const d = k.w.map((w, i) => (i ? 'L' : 'M') + (X0 + (X1 - X0) * i / (k.w.length - 1)).toFixed(1) + ' ' + (YM - w / max[k.art] * HOCH).toFixed(1)).join(' ');
+            strich(svg, d, Object.assign({ stroke: k.farbe }, k.art === 'i' ? { 'stroke-dasharray': '6 3' } : k.art === 'p' ? { 'stroke-width': 1.3 } : {})).setAttribute('data-kurve', k.n);
+            strich(svg, `M${lx} 14 h16`, Object.assign({ stroke: k.farbe }, k.art === 'i' ? { 'stroke-dasharray': '6 3' } : {}));
+            const n = k.n + (k.art === 'p' ? ` (±${fmt(max.p, 2)} W)` : '');
+            text(svg, lx + 20, 18, n, { fill: k.farbe, 'font-weight': 'bold' });
+            lx += 34 + n.length * 6.5;
+        });
+    }
+    // Augenblickswerte zu einem Effektivwertzeiger
+    const sinus = z => Array.from({ length: 121 }, (_, k) => Math.SQRT2 * C.betrag(z) * Math.sin((k * 3 + C.winkel(z)) * Math.PI / 180));
+
+    // ---------- Steckbrett ----------
+    function brett(def) {
+        const BUCHSEN = {};
+        const Z = {
+            w: Object.assign({}, def.werte), schalter: {}, an: false, ausgeloest: false,
+            kabel: [], rot: null, com: null, zange: null, modus: Object.keys(def.modi)[0], werkzeug: 'kabel', start: null,
+            aufgabe: 0, ansicht: Object.assign({}, def.ansicht), meldung: ''
+        };
+        const buchse = (id, x, y, knoten, farbe) => { BUCHSEN[id] = { id, x, y, knoten: knoten || id, farbe: farbe || '#212121' }; };
+        def.quelle.buchsen.forEach(b => buchse(...b));
+        def.teile.forEach(t => {
+            buchse(t.id + 'a', t.x, Y_A); buchse(t.id + 'b', t.x, Y_B);
+            if (t.art === 'schalter') Z.schalter[t.id] = true;
+        });
+        for (let i = 1; i <= 6; i++) { buchse('A' + i, 200 + (i - 1) * 86, 70, 'LA'); buchse('B' + i, 200 + (i - 1) * 86, 370, 'LB'); }
+        const B = { def, Z, BUCHSEN, svg: null, seite: null, L: null };
+        const kn = b => BUCHSEN[b].knoten;
+
+        // Alle Zweige der Schaltung; mitMesser: Messgerät eingeschlossen
+        B.zweige = mitMesser => {
+            const el = Z.kabel.map(k => ({ kabel: k, a: kn(k.a), b: kn(k.b), g: G_KABEL }));
+            def.teile.forEach(t => {
+                if (t.art === 'schalter') { if (Z.schalter[t.id]) el.push({ id: t.id, a: t.id + 'a', b: t.id + 'b', g: G_KABEL }); return; }
+                const g = def.leitwert(t, B); if (g) el.push({ id: t.id, a: t.id + 'a', b: t.id + 'b', g });
+            });
+            const art = def.modi[Z.modus].innen;
+            if (mitMesser && art && Z.rot && Z.com) el.push({ id: 'MESSER', a: kn(Z.rot), b: kn(Z.com), g: 1 / (art === 'A' ? R_AMP : R_VOLT) });
+            return el;
+        };
+        // Nach jeder Änderung: rechnen, Sicherung prüfen
+        B.neu = () => {
+            B.L = def.rechne(B, Z.an && !Z.ausgeloest);
+            if (Z.an && !Z.ausgeloest && def.ueberlast(B)) { Z.ausgeloest = true; B.L = def.rechne(B, false); }
+        };
+        B.messen = () => {
+            const m = def.modi[Z.modus];
+            if (m.zange) {
+                if (!Z.zange) return { text: '– – –', wert: null, hinweis: 'Ein Kabel anklicken: Die Zange umschließt es.' };
+            } else if (!Z.rot || !Z.com) return { text: '– – –', wert: null, hinweis: 'Rote Spitze und COM an Buchsen anlegen.' };
+            return m.messen(B, m.zange ? null : kn(Z.rot), m.zange ? null : kn(Z.com));
+        };
+
+        // ---------- Oberfläche ----------
+        B.bauen = wurzel => {
+            if (!document.getElementById('ge-css2')) h('style', { id: 'ge-css2' }, document.head, CSS);
+            const links = h('div', { class: 'ge-links' }, wurzel);
+            B.svg = s('svg', { viewBox: `0 0 ${def.breite || 740} 430` }, links);
+            const bilder = h('div', { class: 'ge-bilder' }, links);
+            B.bilder = def.bilder.map(b => {
+                const k = h('div', { class: 'ge-bild', style: `flex:${b.breite} 1 0` }, bilder);
+                const leiste = h('div', { class: 'ge-reihe' }, k);
+                return { b, leiste, svg: s('svg', { viewBox: `0 0 ${b.breite} 192`, 'data-bild': b.id }, k) };
+            });
+            B.seite = h('div', { class: 'ge-seite' }, wurzel);
+            B.svg.addEventListener('click', klick);
+            bilder.addEventListener('click', e => { const k = e.target.closest('[data-ansicht]'); if (k && k.tagName === 'BUTTON') { Z.ansicht[k.dataset.ansicht] = isNaN(k.dataset.zu) ? k.dataset.zu : +k.dataset.zu; bilderZeichnen(true); } });
+            bilder.addEventListener('change', e => { if (e.target.dataset.ansicht) { Z.ansicht[e.target.dataset.ansicht] = e.target.value; bilderZeichnen(); } });
+            B.seite.addEventListener('click', seiteKlick);
+            // Schieberegler: Während des Ziehens bleibt das Eingabefeld bestehen
+            B.seite.addEventListener('input', e => { if (e.target.type === 'range') wertAendern(e.target, true); });
+            B.seite.addEventListener('change', e => wertAendern(e.target, false));
+        };
+        function wertAendern(t, ziehen) {
+            const k = t.dataset.wert; if (!k) return;
+            let v = t.value;
+            if (t.type === 'number' || t.type === 'range') { v = parseFloat(v); if (!isFinite(v)) v = Z.w[k]; v = Math.min(+t.max, Math.max(+t.min, v)); }
+            else if (!isNaN(v)) v = +v;
+            Z.w[k] = v; Z.meldung = '';
+            if (!ziehen) { B.zeichnen(); return; }
+            const zahl = B.seite.querySelector(`input[type=number][data-wert="${k}"]`); if (zahl) zahl.value = v;
+            B.neu(); brettZeichnen(); bilderZeichnen(); live();
+        }
+        function klick(e) {
+            const b = e.target.closest('.ge-buchse'), k = e.target.closest('.ge-kabel'), sch = e.target.closest('.ge-schalter');
+            const gesperrt = def.stromlosStecken && Z.an && !Z.ausgeloest;
+            Z.meldung = '';
+            if (sch) Z.schalter[sch.dataset.s] = !Z.schalter[sch.dataset.s];
+            else if (b) {
+                const id = b.dataset.b;
+                if (Z.werkzeug === 'rot') Z.rot = id;
+                else if (Z.werkzeug === 'com') Z.com = id;
+                else if (Z.werkzeug === 'kabel') {
+                    if (gesperrt) Z.meldung = 'Erst die Quelle ausschalten, dann umstecken.';
+                    else if (!Z.start) Z.start = id;
+                    else {
+                        if (Z.start !== id && !Z.kabel.some(q => (q.a === Z.start && q.b === id) || (q.a === id && q.b === Z.start)))
+                            Z.kabel.push({ a: Z.start, b: id, f: FARBEN[Z.kabel.length % FARBEN.length] });
+                        Z.start = null;
+                    }
+                }
+            } else if (k) {
+                const kabel = Z.kabel[+k.dataset.k];
+                if (Z.werkzeug === 'zange') Z.zange = kabel;
+                else if (Z.werkzeug === 'kabel') {
+                    if (gesperrt) Z.meldung = 'Erst die Quelle ausschalten, dann umstecken.';
+                    else { Z.kabel.splice(+k.dataset.k, 1); if (Z.zange === kabel) Z.zange = null; }
+                }
+            } else Z.start = null;
+            B.zeichnen();
+        }
+        function brettZeichnen() {
+            const svg = B.svg; svg.innerHTML = '';
+            def.quelle.zeichnen(svg, B);
+            [['A', 70], ['B', 370]].forEach(([n, y]) => {
+                s('rect', { x: 180, y: y - 16, width: 470, height: 32, rx: 4, fill: '#cfd8dc', stroke: '#90a4ae' }, svg);
+                strich(svg, `M200 ${y} H630`, { stroke: '#78909c', 'stroke-width': 3 });
+                text(svg, 656, y + 4, 'Verteilerleiste ' + n, { fill: '#546e7a', 'font-size': 10 });
+            });
+            def.teile.forEach(t => {
+                ZEICHEN[t.art](svg, t.x, t, B);
+                text(svg, t.x + 17, 208, t.name, { 'font-size': 12, 'font-weight': 'bold' });
+                (t.art === 'schalter' ? [Z.schalter[t.id] ? 'zu' : 'offen'] : def.beschriftung(t, B)).forEach((z, i) => text(svg, t.x + 17, 224 + i * 13, z, { fill: '#455a64' }));
+            });
+            Z.kabel.forEach((k, i) => {
+                const a = BUCHSEN[k.a], b = BUCHSEN[k.b], my = Math.max(a.y, b.y) + 40 + (i % 3) * 8;
+                s('path', { d: `M${a.x} ${a.y} C ${a.x} ${my} ${b.x} ${my} ${b.x} ${b.y}`, fill: 'none', stroke: k.f, 'stroke-width': 4, 'stroke-linecap': 'round', class: 'ge-kabel', 'data-k': i, opacity: 0.9 }, svg);
+                if (Z.zange === k && def.modi[Z.modus].zange) {
+                    const x = (a.x + b.x) / 2, y = (a.y + b.y + 6 * my) / 8;
+                    const g = s('g', { class: 'ge-zange', 'pointer-events': 'none' }, svg);
+                    s('ellipse', { cx: x, cy: y, rx: 10, ry: 15, fill: 'none', stroke: '#d84315', 'stroke-width': 5 }, g);
+                    s('rect', { x: x - 8, y: y + 14, width: 16, height: 24, rx: 3, fill: '#d84315' }, g);
+                }
+            });
+            Object.values(BUCHSEN).forEach(b => {
+                const g = s('g', { class: 'ge-buchse', 'data-b': b.id }, svg);
+                s('circle', { cx: b.x, cy: b.y, r: 8, fill: b.farbe, stroke: Z.start === b.id ? '#ff9800' : '#9e9e9e', 'stroke-width': Z.start === b.id ? 4 : 2 }, g);
+                s('circle', { cx: b.x, cy: b.y, r: 3, fill: '#000' }, g);
+            });
+            if (!def.modi[Z.modus].zange) [['rot', '#e53935', 'V Ω A'], ['com', '#212121', 'COM']].forEach(([w, f, t]) => {
+                const b = BUCHSEN[Z[w]]; if (!b) return;
+                const dx = w === 'rot' ? -14 : 14;
+                strich(svg, `M${b.x} ${b.y} l${dx} -28 l${dx / 2} -6`, { stroke: f, 'stroke-width': 5, 'stroke-linecap': 'round' });
+                text(svg, b.x + dx * 1.6, b.y - 38, t, { fill: f, 'font-size': 9, 'text-anchor': 'middle', 'font-weight': 'bold' });
+            });
+        }
+        function bilderZeichnen(leisten) {
+            B.bilder.forEach(x => {
+                if (leisten || !x.leiste.firstChild) x.leiste.innerHTML = `<h5>${x.b.titel}</h5>` + x.b.leiste(B);
+                x.b.zeichnen(x.svg, B);
+            });
+        }
+        // Anzeigen, die sich ohne Umbau der Seite ändern
+        function live() {
+            const m = B.messen();
+            B.seite.querySelector('[data-anzeige]').textContent = m.text;
+            B.seite.querySelector('.ge-hinw').textContent = Z.meldung || m.hinweis || def.modi[Z.modus].hinweis;
+            B.seite.querySelector('[data-werte]').innerHTML = def.anzeige(B);
+        }
+        function seiteZeichnen() {
+            const a = def.aufgaben[Z.aufgabe], knopf = (attr, an, t, titel) => `<button type="button" ${attr} class="${an ? 'an' : ''}"${titel ? ` title="${titel}"` : ''}>${t}</button>`;
+            const alt = {}; B.seite.querySelectorAll('[data-feld]').forEach(i => { alt[i.dataset.feld] = i.value; });
+            const erg = B.seite.querySelector('.ge-erg'), altErg = erg ? erg.innerHTML : '';
+            B.seite.innerHTML = `
+            <div class="ge-box"><h4>Multimeter</h4>
+              <div class="ge-reihe">${Object.entries(def.modi).map(([k, m]) => knopf(`data-modus="${k}"`, Z.modus === k, m.knopf)).join('')}</div>
+              <div class="ge-anz" data-anzeige></div><div class="ge-hinw"></div>
+            </div>
+            <div class="ge-box"><h4>Werkzeug</h4><div class="ge-reihe">
+              ${knopf('data-w="kabel"', Z.werkzeug === 'kabel', '🔌 Kabel', 'Buchse anklicken, dann die zweite Buchse. Kabel anklicken: entfernen')}
+              ${def.modi[Z.modus].zange ? knopf('data-w="zange"', Z.werkzeug === 'zange', 'Stromzange', 'Kabel anklicken: Die Zange umschließt es') : `
+              ${knopf('data-w="rot"', Z.werkzeug === 'rot', '🔴 Spitze', 'Rote Messspitze an eine Buchse')}
+              ${knopf('data-w="com"', Z.werkzeug === 'com', '⚫ COM', 'Schwarze Messspitze (COM) an eine Buchse')}
+              ${knopf('data-a="spitzen"', false, '✋ ab', 'Messspitzen abnehmen')}`}
+            </div></div>
+            <div class="ge-box"><h4>${def.quelle.titel}</h4>
+              <div class="ge-reihe">${knopf('data-a="netz"', Z.an, Z.an ? '⏻ ein' : '⏻ aus')}</div>
+              ${def.einstellen(B)}
+              <div class="ge-reihe">Vorlage: ${def.vorlagen.map((v, i) => knopf(`data-v="${i}"`, false, v.name)).join('')}${knopf('data-v="leer"', false, '🧹 leer')}</div>
+            </div>
+            <div class="ge-box" data-werte></div>
+            <div class="ge-box"><h4>Aufgabe ${Z.aufgabe + 1}: ${a.titel}</h4>
+              <div class="ge-reihe">${def.aufgaben.map((x, i) => knopf(`data-auf="${i}"`, i === Z.aufgabe, i + 1)).join('')} ${knopf('data-a="laden"', false, '⚙ Werte einstellen', 'Quelle und Bauteile auf die Werte der Aufgabe einstellen')}</div>
+              <div style="margin:4px 0;line-height:1.4">${a.text}</div>
+              ${a.felder.map(([n, e]) => `<div class="ge-reihe"><span style="width:88px">${n} =</span><input class="ge-wert" data-feld="${n}"> ${e}</div>`).join('')}
+              <div class="ge-reihe"><button type="button" data-a="pruefen">✓ Prüfen</button></div>
+              <div class="ge-erg">${altErg}</div>
+            </div>`;
+            B.seite.querySelectorAll('[data-feld]').forEach(i => { if (alt[i.dataset.feld] != null) i.value = alt[i.dataset.feld]; });
+            live();
+        }
+        B.zeichnen = () => {
+            B.neu();
+            if (!B.svg) return;
+            brettZeichnen(); bilderZeichnen(true); seiteZeichnen();
+        };
+        function seiteKlick(e) {
+            const b = e.target.closest('button'); if (!b) return;
+            const d = b.dataset;
+            Z.meldung = '';
+            if (d.modus) { Z.modus = d.modus; if (def.modi[Z.modus].zange) Z.werkzeug = 'zange'; else if (Z.werkzeug === 'zange') Z.werkzeug = 'rot'; Z.start = null; }
+            if (d.w) { Z.werkzeug = d.w; Z.start = null; }
+            if (d.v) B.vorlage(d.v === 'leer' ? null : def.vorlagen[+d.v].id);
+            if (d.auf) { Z.aufgabe = +d.auf; B.seite.querySelectorAll('[data-feld]').forEach(i => { i.value = ''; }); B.seite.querySelector('.ge-erg').innerHTML = ''; }
+            if (d.ansicht) Z.ansicht[d.ansicht] = !Z.ansicht[d.ansicht];
+            if (d.a === 'netz') { Z.an = !Z.an; Z.ausgeloest = false; }
+            if (d.a === 'spitzen') Z.rot = Z.com = null;
+            if (d.a === 'laden') B.aufgabeLaden(Z.aufgabe);
+            if (def.aktion) def.aktion(d.a, B);
+            if (d.a === 'pruefen') {
+                const w = {}; B.seite.querySelectorAll('[data-feld]').forEach(i => { w[i.dataset.feld] = i.value; });
+                const r = pruefeFelder(def.aufgaben[Z.aufgabe].felder, w);
+                B.seite.querySelector('.ge-erg').innerHTML = r.map(x => `<div class="${x.ok ? 'ge-ok' : 'ge-falsch'}"><span>${x.ok ? '✓' : '✗'} ${x.n}</span> <span>${x.ok ? 'stimmt' : 'passt nicht – nachmessen oder nachrechnen'}</span></div>`).join('')
+                    + (r.every(x => x.ok) ? '<div class="ge-ok"><b>Alle Werte stimmen.</b></div>' : '');
+                return;
+            }
+            B.zeichnen();
+        }
+
+        // ---------- Schnittstelle ----------
+        const kabelListe = k => k.map((q, i) => ({ a: q[0], b: q[1], f: FARBEN[i % FARBEN.length] }));
+        B.vorlage = id => {
+            const v = def.vorlagen.find(x => x.id === id);
+            Z.kabel = kabelListe(v ? v.kabel : []);
+            Object.assign(Z.schalter, v && v.schalter); Object.assign(Z.w, v && v.werte);
+            Z.rot = Z.com = Z.start = Z.zange = null; Z.ausgeloest = false;
+            // Ein Umbau geschieht spannungsfrei
+            if (def.stromlosStecken) Z.an = false;
+            B.zeichnen();
+        };
+        B.aufgabeLaden = i => { const a = def.aufgaben[i]; if (!a) return; Z.aufgabe = i; Object.assign(Z.w, a.werte); Z.ausgeloest = false; B.zeichnen(); };
+        BRETTER[def.id] = {
+            AUFGABEN: def.aufgaben, BUCHSEN, vorlage: B.vorlage, aufgabeLaden: B.aufgabeLaden,
+            aufgabePruefen: (i, w) => pruefeFelder(def.aufgaben[i].felder, w),
+            zustand: () => ({ an: Z.an, ausgeloest: Z.ausgeloest, werte: Object.assign({}, Z.w), schalter: Object.assign({}, Z.schalter), kabel: Z.kabel.map(k => [k.a, k.b]) }),
+            setzen: o => {
+                Object.assign(Z.w, o.werte); Object.assign(Z.schalter, o.schalter); Object.assign(Z.ansicht, o.ansicht);
+                if (o.kabel) { Z.kabel = kabelListe(o.kabel); Z.zange = null; }
+                if (o.an != null) { Z.an = !!o.an; Z.ausgeloest = false; }
+                B.zeichnen();
+            },
+            // messen('V', rot, com) oder messen('Z', Nummer des Kabels)
+            messen: (modus, a, b) => {
+                Z.modus = modus;
+                if (def.modi[modus].zange) { Z.zange = Z.kabel[a] || null; Z.werkzeug = 'zange'; } else { Z.rot = a; Z.com = b; }
+                B.zeichnen(); return B.messen();
+            },
+            ergebnis: () => { B.neu(); return def.ergebnis(B); }
+        };
+        G.bereich({ id: def.id, name: def.name, bauen: B.bauen, zeichnen: B.zeichnen });
+    }
+    G.brett = id => BRETTER[id];
+
+    // ---------- Gemeinsames für Wechsel- und Drehstrom ----------
+    // Rechnung mit Zeigern; quellen(B) liefert die Quellen gegen den Bezugsknoten
+    function rechneZeiger(bezug, quellen) {
+        return (B, aktiv) => {
+            const zweige = B.zweige(true), q = quellen(B);
+            const U = aktiv ? N.wechsel({ zweige, fest: [[bezug, 0]], quellen: q }) : new Map();
+            const u = k => U.get(k) || C.neu(0);
+            const strom = {}, spannung = {}, null0 = C.neu(0);
+            B.def.teile.forEach(t => { strom[t.id] = null0; spannung[t.id] = C.minus(u(t.id + 'a'), u(t.id + 'b')); });
+            zweige.forEach(z => { const i = aktiv ? N.zweigstrom(z, U) : null0; if (z.id) strom[z.id] = i; else z.kabel.i = i; });
+            const quelle = q.map(x => { const uk = C.minus(u(x.p), u(x.m)); return { u: uk, i: aktiv ? C.durch(C.minus(x.u, uk), x.ri) : null0 }; });
+            return { u, strom, spannung, quelle };
+        };
+    }
+    const OFFEN = { text: 'OL', wert: Infinity, hinweis: 'Offen: kein Stromweg zwischen den Spitzen.' };
+    const MODI_ZEIGER = {
+        V: { knopf: 'V~ Spannung', innen: 'V', hinweis: 'Effektivwert der Spannung: parallel zum Bauteil messen.',
+             messen: (B, a, b) => { const v = C.betrag(C.minus(B.L.u(a), B.L.u(b))); return { text: volt(v), wert: v }; } },
+        A: { knopf: 'A~ Strom', innen: 'A', hinweis: 'Effektivwert des Stroms: Messgerät in den Stromweg legen (Kabel auftrennen).',
+             messen: B => { if (B.Z.ausgeloest) return { text: '0 mA', wert: 0, hinweis: 'Die Sicherung hat ausgelöst.' }; const i = C.betrag(B.L.strom.MESSER || C.neu(0)); return { text: ampere(i), wert: i }; } },
+        Z: { knopf: 'Stromzange', zange: true, hinweis: 'Die Zange misst den Strom im Kabel, ohne es aufzutrennen.',
+             messen: B => { const i = C.betrag(B.Z.zange.i || C.neu(0)); return { text: ampere(i), wert: i }; } },
+        O: { knopf: 'Ω Widerstand', hinweis: 'Widerstand: Quelle aus.',
+             messen: (B, a, b) => {
+                 if (B.Z.an) return { text: 'Err', wert: null, hinweis: 'Widerstand nur spannungsfrei messen: Quelle ausschalten.' };
+                 // Das Messgerät arbeitet mit Gleichstrom: Spule = Wicklung, Kondensator = offen
+                 const el = B.zweige(false).map(z => ({ a: z.a, b: z.b, g: z.id && B.def.gleichLeitwert ? B.def.gleichLeitwert(z.id, z.g, B) : z.g })).filter(z => z.g);
+                 const r = N.widerstand(el, a, b);
+                 return r < 2e6 ? { text: ohm(r), wert: r } : OFFEN;
+             } }
+    };
+    const phasenText = (phi, S) => S < 1e-6 || Math.abs(phi) < 0.5 ? 'U und I in Phase' : phi > 0 ? 'Strom eilt nach (induktiv)' : 'Strom eilt vor (kapazitiv)';
+
+    // =================================================================
+    // Wechselstrom
+    // =================================================================
+    const W_TEILE = [{ id: 'R1', art: 'r', x: 250, name: 'R1' }, { id: 'R2', art: 'r', x: 340, name: 'R2' }, { id: 'L1', art: 'spule', x: 430, name: 'L1' }, { id: 'C1', art: 'kondensator', x: 520, name: 'C1' }, { id: 'S1', art: 'schalter', x: 610, name: 'S1' }];
+    const W_FARBE = { R1: '#c62828', R2: '#ad1457', L1: '#2e7d32', C1: '#6a1b9a', Q: '#1565c0', I: '#ef6c00' };
+    const W_R = [10, 22, 47, 100, 220, 470, 1000, 2200], W_L = [0.01, 0.047, 0.1, 0.22, 0.47, 1], W_RW = [0, 5, 10, 22, 47], W_C = [1e-6, 2.2e-6, 4.7e-6, 1e-5, 2.2e-5, 3.3e-5, 4.7e-5, 1e-4];
+    const wLeistung = B => { const q = B.L.quelle[0], l = N.leistung(q.u, q.i); l.phi = l.S > 1e-9 ? Math.atan2(l.Q, l.P) * 180 / Math.PI : 0; return l; };
+    brett({
+        id: 'wechsel', name: 'Wechselstrom',
+        werte: { u: 24, f: 50, R1: 100, R2: 220, L1: 0.47, RW: 0, C1: 1e-5 },
+        ansicht: { teil: 'Q', zeiger: 'u', p: 0 },
+        teile: W_TEILE,
+        quelle: {
+            titel: 'Generator und Bauteile',
+            buchsen: [['Q1', 90, 170, 'Q1', '#5d4037'], ['Q2', 90, 270, 'Q2', '#1565c0']],
+            zeichnen(svg, B) {
+                const Z = B.Z, aus = !Z.an || Z.ausgeloest;
+                s('rect', { x: 20, y: 120, width: 140, height: 190, rx: 8, fill: '#37474f', stroke: '#263238' }, svg);
+                text(svg, 90, 142, 'Generator', { 'text-anchor': 'middle', fill: '#fff', 'font-size': 13, 'font-weight': 'bold' });
+                s('rect', { x: 38, y: 190, width: 104, height: 50, rx: 3, fill: '#0b2e13' }, svg);
+                const f = Z.ausgeloest ? '#ff5252' : aus ? '#2e7d32' : '#76ff03', a = { 'text-anchor': 'end', fill: f, 'font-size': 17, 'font-weight': 'bold' };
+                if (Z.ausgeloest) text(svg, 134, 220, 'ÜBERLAST', a);
+                else { text(svg, 134, 210, aus ? '-- V' : fmt(Z.w.u, 1) + ' V~', a); text(svg, 134, 232, fmt(Z.w.f, 1) + ' Hz', a); }
+                text(svg, 108, 176, '~', { fill: '#fff', 'font-size': 18, 'font-weight': 'bold' });
+                text(svg, 90, 300, Z.an ? (Z.ausgeloest ? 'Sicherung ausgelöst' : 'ein') : 'aus', { 'text-anchor': 'middle', fill: '#b0bec5', 'font-size': 10 });
+            }
+        },
+        leitwert(t, B) {
+            const w = B.Z.w;
+            return t.art === 'r' ? N.leitwert.r(w[t.id]) : t.art === 'spule' ? N.leitwert.rl(w.RW, w.L1, w.f) : N.leitwert.c(w.C1, w.f);
+        },
+        gleichLeitwert: (id, g, B) => id === 'C1' ? 0 : id === 'L1' ? 1 / Math.max(B.Z.w.RW, 1e-3) : g.re,
+        beschriftung(t, B) {
+            const w = B.Z.w;
+            return t.art === 'r' ? [einheit(w[t.id], 'Ω')] : t.art === 'spule' ? [einheit(w.L1, 'H')].concat(w.RW ? [einheit(w.RW, 'Ω')] : []) : [einheit(w.C1, 'F')];
+        },
+        rechne: rechneZeiger('Q2', B => [{ p: 'Q1', m: 'Q2', u: B.Z.w.u, ri: 0.1 }]),
+        ueberlast: B => C.betrag(B.L.quelle[0].i) > 2,
+        modi: MODI_ZEIGER,
+        einstellen: B => `
+            <div class="ge-reihe"><span style="width:14px">U</span>${regler(B, 'u', 0, 24, 0.5, 'V')}</div>
+            <div class="ge-reihe"><span style="width:14px">f</span>${regler(B, 'f', 10, 500, 1, 'Hz')}</div>
+            <div class="ge-reihe">R1 ${auswahl(B, 'R1', W_R, 'Ω')} R2 ${auswahl(B, 'R2', W_R, 'Ω')}</div>
+            <div class="ge-reihe">L1 ${auswahl(B, 'L1', W_L, 'H')} <span title="Wirkwiderstand der Spulenwicklung">Wicklung</span> ${auswahl(B, 'RW', W_RW, 'Ω')}</div>
+            <div class="ge-reihe">C1 ${auswahl(B, 'C1', W_C, 'F')}</div>`,
+        anzeige(B) {
+            const l = wLeistung(B), z = (n, k, w) => `<tr><td>${n}</td><td>${k}</td><td>${w}</td></tr>`;
+            return `<h4>Leistung am Generator</h4><table class="ge-tab">
+              ${z('Scheinleistung', 'S', fmt(l.S, 2) + ' VA')}${z('Wirkleistung', 'P', fmt(l.P, 2) + ' W')}${z('Blindleistung', 'Q', fmt(l.Q, 2) + ' var')}
+              ${z('Leistungsfaktor', 'cos φ', l.S > 1e-9 ? fmt(l.cosphi, 3) : '–')}${z('Phasenwinkel', 'φ', l.S > 1e-9 ? fmt(l.phi, 1) + '°' : '–')}</table>
+              <div class="ge-hinw">${l.S > 1e-9 ? phasenText(l.phi, l.S) : ''}</div>`;
+        },
+        ergebnis: B => Object.assign({ i: C.betrag(B.L.quelle[0].i) }, wLeistung(B)),
+        bilder: [
+            { id: 'zeiger', titel: 'Zeigerbild', breite: 260,
+              leiste: B => ['u', 'i'].map(k => `<button type="button" data-ansicht="zeiger" data-zu="${k}" class="${B.Z.ansicht.zeiger === k ? 'an' : ''}">${k === 'u' ? 'Spannungen' : 'Ströme'}</button>`).join(''),
+              zeichnen(svg, B) {
+                  const L = B.L, art = B.Z.ansicht.zeiger, Q = L.quelle[0], z = [{ n: 'U', z: Q.u, farbe: W_FARBE.Q, art: 'u' }];
+                  if (C.betrag(Q.i) > 1e-6) z.push({ n: 'I', z: Q.i, farbe: W_FARBE.I, art: 'i' });
+                  ['R1', 'R2', 'L1', 'C1'].forEach(t => {
+                      if (C.betrag(L.strom[t]) < 1e-6) return;
+                      z.push(art === 'u' ? { n: 'U' + t, z: L.spannung[t], farbe: W_FARBE[t], art } : { n: 'I' + t, z: L.strom[t], farbe: W_FARBE[t], art });
+                  });
+                  zeigerbild(svg, z);
+              } },
+            { id: 'linien', titel: 'Linienbild', breite: 470,
+              leiste: B => `<select data-ansicht="teil">${[['Q', 'Generator'], ['R1', 'R1'], ['R2', 'R2'], ['L1', 'L1'], ['C1', 'C1']].map(([k, n]) => `<option value="${k}"${B.Z.ansicht.teil === k ? ' selected' : ''}>${n}</option>`).join('')}</select>
+                <button type="button" data-ansicht="p" data-zu="${B.Z.ansicht.p ? 0 : 1}" class="${B.Z.ansicht.p ? 'an' : ''}" title="Augenblicksleistung p = u · i einblenden">Leistung p</button>`,
+              zeichnen(svg, B) {
+                  const t = B.Z.ansicht.teil, L = B.L, u = sinus(t === 'Q' ? L.quelle[0].u : L.spannung[t]), i = sinus(t === 'Q' ? L.quelle[0].i : L.strom[t]);
+                  const k = [{ n: 'u', farbe: W_FARBE.Q, art: 'u', w: u }, { n: 'i', farbe: W_FARBE.I, art: 'i', w: i }];
+                  if (B.Z.ansicht.p) k.push({ n: 'p', farbe: '#2e7d32', art: 'p', w: u.map((x, j) => x * i[j]) });
+                  linienbild(svg, k, 1 / B.Z.w.f);
+              } }
+        ],
+        vorlagen: [
+            { id: 'rl', name: 'R-L Reihe', kabel: [['Q1', 'R1a'], ['R1b', 'L1a'], ['L1b', 'Q2']] },
+            { id: 'rc', name: 'R-C Reihe', kabel: [['Q1', 'R1a'], ['R1b', 'C1a'], ['C1b', 'Q2']] },
+            { id: 'rlc', name: 'R-L-C Reihe', kabel: [['Q1', 'R1a'], ['R1b', 'L1a'], ['L1b', 'C1a'], ['C1b', 'Q2']] },
+            { id: 'parallel', name: 'R-L-C parallel', kabel: [['Q1', 'A1'], ['A2', 'R1a'], ['A4', 'L1a'], ['A5', 'C1a'], ['R1b', 'B2'], ['L1b', 'B4'], ['C1b', 'B5'], ['B1', 'Q2']] },
+            { id: 'kompensation', name: 'Kompensation', schalter: { S1: false }, kabel: [['Q1', 'A1'], ['A2', 'R1a'], ['R1b', 'L1a'], ['L1b', 'B4'], ['A6', 'S1a'], ['S1b', 'C1a'], ['C1b', 'B5'], ['B1', 'Q2']] }
+        ],
+        aufgaben: (() => {
+            const w = 2 * Math.PI * 50;
+            // 1: R und L in Reihe
+            const x1 = w * 0.47, i1 = 24 / Math.hypot(100, x1);
+            // 2: Resonanz
+            const f0 = 1 / (2 * Math.PI * Math.sqrt(0.1 * 1e-5)), i2 = 24 / 47;
+            // 3: Kompensation
+            const x3 = w * 0.1, z3 = Math.hypot(47, x3), i3 = 24 / z3, p3 = i3 * i3 * 47, q3 = i3 * i3 * x3 - 24 * 24 * w * 3.3e-5, s3 = Math.hypot(p3, q3);
+            return [
+                { titel: 'Spule und Widerstand in Reihe', werte: { u: 24, f: 50, R1: 100, L1: 0.47, RW: 0 },
+                  text: 'Schalte R1 und L1 in Reihe an den Generator (24 V, 50 Hz). Miss den Strom I und die Spannungen UR und UL. Lies den Phasenwinkel φ ab. UR + UL ist größer als U: Erkläre das mit dem Zeigerbild.',
+                  felder: [['I', 'mA', i1 * 1000], ['UR', 'V', i1 * 100], ['UL', 'V', i1 * x1], ['φ', '°', Math.atan(x1 / 100) * 180 / Math.PI]] },
+                { titel: 'Resonanz', werte: { u: 24, f: 50, R1: 47, L1: 0.1, RW: 0, C1: 1e-5 },
+                  text: 'Schalte R1, L1 und C1 in Reihe an 24 V. Verändere die Frequenz, bis der Strom am größten ist. Miss bei dieser Resonanzfrequenz f0 den Strom I und die Spannung UC am Kondensator. Vergleiche UC mit der Spannung des Generators.',
+                  felder: [['f0', 'Hz', f0], ['I', 'mA', i2 * 1000], ['UC', 'V', i2 / (2 * Math.PI * f0 * 1e-5)]] },
+                { titel: 'Blindleistung kompensieren', werte: { u: 24, f: 50, R1: 47, L1: 0.1, RW: 0, C1: 3.3e-5 },
+                  text: 'R1 und L1 in Reihe sind der Verbraucher, C1 liegt über S1 parallel dazu (Vorlage „Kompensation“). Miss den Strom I des Generators und lies cos φ ab, erst ohne C1 (S1 offen), dann mit C1 (S1 zu).',
+                  felder: [['I ohne C1', 'mA', i3 * 1000], ['cos φ ohne C1', '', 47 / z3], ['I mit C1', 'mA', s3 / 24 * 1000], ['cos φ mit C1', '', p3 / s3]] }
+            ];
+        })()
+    });
+})();

@@ -340,7 +340,7 @@
   } catch (e) {}
 
   // Wörterbuch nur laden, wenn Englisch gebraucht wird (rund 0,5 MB)
-  const WOERTER_V = '20261123e';
+  const WOERTER_V = '20261228b';
   const pfad = (function () {
     const sc = document.currentScript && document.currentScript.src;
     return sc ? sc.replace(/sprache-en\.js.*$/, '') : 'sprache/';

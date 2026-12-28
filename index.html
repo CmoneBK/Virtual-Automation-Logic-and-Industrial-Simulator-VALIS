@@ -46,7 +46,7 @@
     <script src="vendor/svg-pan-zoom.min.js"></script>
     <script src="vendor/qrcode.min.js"></script>
     <script src="vendor/lz-string.min.js"></script>
-    <script src="sprache/sprache-en.js?v=20261118a"></script>
+    <script src="sprache/sprache-en.js?v=20261228b"></script>
     <script src="sprache/erklaer-en.js?v=20261118a"></script>
     <style>
         body { 
@@ -3510,6 +3510,8 @@
                         <button id="btn-toggle-seq" class="btn-export" title="Fortlaufende Kontaktnummern — zählt die Kontaktsätze je Bauteil durch: erster Kontakt 13/14 (Öffner 11/12), zweiter 23/24 (Öffner 21/22), dritter 33/34 … Verzögerte Zeitrelais-Kontakte entsprechend 17/18 (Öffner 15/16), 27/28 … AUS: jeder Kontakt trägt 13/14 bzw. 11/12 (verzögert 17/18 bzw. 15/16). Die Einstellung bleibt nach dem Neuladen erhalten." style="background-color: #555; border: 1px solid #333;" onclick="toggleSeqNum()" data-i18n="iec_seq_off">🔢 Fortlaufende Nrn: AUS</button>
                         <button id="btn-toggle-blatt" class="btn-export" title="Blatt.Spalte — zeigt, wie der Plan beim Drucken auf Blätter fällt (A4 quer 8, A3 quer 10 Spalten): gestrichelte Blattgrenzen, Spaltennummern, im Kontaktspiegel die Adresse jedes Kontakts (z. B. 2.4) und an jedem Kontakt der Verweis zur Spule. Im Druck ist das immer dabei." style="background-color: #555; border: 1px solid #333;" onclick="toggleBlattAnsicht()" data-i18n="iec_blatt_off">📐 Blatt.Spalte: AUS</button>
                         <button id="btn-toggle-dual" class="btn-export" title="Getrennte Stromkreise — trennt Steuer- (24V DC) von Lastkreis (230V AC) visuell durch eigene Sammelschienen. Industrie-typische Darstellung. Achtung: 230V ist NUR didaktisch — am realen FESTO-Lehrkasten arbeitet niemand mit 230V (rote Warnung wird eingeblendet)." style="background-color: #555; border: 1px solid #333;" onclick="toggleDualCircuit()" data-i18n="iec_dual_off">⚡ Getrennte Stromkreise: AUS</button>
+                        <button id="btn-toggle-haupt" class="btn-export" title="Hauptstromkreis — zeichnet unter dem Steuerstromkreis L1, L2, L3 und PE mit Sicherungen, Motorschutz, den Hauptkontakten der Schütze und dem Drehstrommotor. Beim ersten Einschalten legst du den Antrieb an." style="background-color: #555; border: 1px solid #333;" onclick="window.Hauptstromkreis &amp;&amp; window.Hauptstromkreis.umschalten()" data-i18n="iec_haupt_off">🌀 Hauptstromkreis: AUS</button>
+                        <button id="btn-haupt-antriebe" class="btn-export" title="Antriebe im Hauptstromkreis anlegen, ändern oder löschen: Schaltung, Schütze, Motor und Motorschutz." style="background-color: #607d8b; border: 1px solid #455a64;" onclick="window.Hauptstromkreis &amp;&amp; window.Hauptstromkreis.dialog()" data-i18n="iec_haupt_antriebe">⚙️ Antriebe …</button>
                         <button id="btn-toggle-details" class="btn-export" title="Detail-Stufe der Bauteil-Beschriftung durchschalten: ALLE (Variablen + IEC-Norm-Label wie -SJ1, -KF1) → REDUZIERT (nur IEC-Label) → AUS (nackte Symbole). Für Einsteiger ALLE, für professionelle Pläne REDUZIERT/AUS." style="background-color: #911eb4; border: 1px solid #333;" onclick="toggleDetails()" data-i18n="iec_det_all">🏷️ Details: ALLE</button>
                     </div>
                     <button id="btn-pneu-options" data-vi="@opt-pneu" class="btn-export" title="Pneumatik-Optionen ein-/ausklappen — zusätzliche Anzeige-Optionen für pneumatische Schaltpläne (Druckwerte, Strömungspfeile, Ventil-Stellungs-Indikatoren). Nur relevant, wenn pneumatische Komponenten im Spiel sind." style="background-color: #607d8b; border: 1px solid #455a64;" onclick="togglePneuOptions()">Pneumatik-Optionen</button>
@@ -6643,6 +6645,9 @@ const aktiv = resolveLinked(obj, spsState);
                 "iec_wech_on": "🔀 Wechslernummerierung: AN",
                 "iec_seq_off": "🔢 Fortlaufende Nrn: AUS",
                 "iec_seq_on": "🔢 Fortlaufende Nrn: AN",
+                "iec_haupt_off": "🌀 Hauptstromkreis: AUS",
+                "iec_haupt_on":  "🌀 Hauptstromkreis: AN",
+                "iec_haupt_antriebe": "⚙️ Antriebe …",
                 "iec_dual_off": "⚡ Getrennte Stromkreise: AUS",
                 "iec_dual_on":  "⚡ Getrennte Stromkreise: AN",
                 "iec_label_control": "Steuerstromkreis",
@@ -7097,6 +7102,9 @@ Du musst exakt dieses JSON-Format ausgeben. Der Logik-Code kommt als einzelner S
                 "iec_wech_on": "🔀 CO Contact Num: ON",
                 "iec_seq_off": "🔢 Sequential Num: OFF",
                 "iec_seq_on": "🔢 Sequential Num: ON",
+                "iec_haupt_off": "🌀 Main Circuit: OFF",
+                "iec_haupt_on":  "🌀 Main Circuit: ON",
+                "iec_haupt_antriebe": "⚙️ Drives …",
                 "iec_dual_off": "⚡ Split Circuits: OFF",
                 "iec_dual_on":  "⚡ Split Circuits: ON",
                 "iec_label_control": "Control Circuit",
@@ -7494,6 +7502,9 @@ You must output exactly this JSON format. The logic code goes as a single string
         let panZoomInstance = null;
         let spsState = {};
         // Wertet linkedFormula eines Objekts gegen spsState aus; fallback auf linkedVar
+        // Motorgetriebene Bauteile der 2D-Anlage folgen im Hauptstromkreis dem Motor,
+        // nicht dem Schütz (hauptstromkreis.js); sonst unverändert spsState.
+        window._antriebState = (typ) => (window.Hauptstromkreis ? window.Hauptstromkreis.fuer2D(typ, spsState) : spsState);
         function resolveLinked(obj, state) {
             if (obj.linkedFormula) {
                 if (!obj._compiledFormula) {
@@ -9003,7 +9014,7 @@ You must output exactly this JSON format. The logic code goes as a single string
                 if      (t === 'analog_out') { labels[n] = _anaKz(n); }
                 else if (t === 'led')       { NORM.p++;  labels[n] = '-PF' + NORM.p; }
                 else if (t === 'motor')     { NORM.m++;  labels[n] = '-MA' + NORM.m; }
-                else if (t === 'contactor') { NORM.qa++; labels[n] = '-QA' + NORM.qa; }
+                else if (t === 'contactor' || (window.Hauptstromkreis && window.Hauptstromkreis.istHauptschuetz(n))) { NORM.qa++; labels[n] = '-QA' + NORM.qa; }
                 else if (t === 'valve')     { NORM.mb++; labels[n] = '-MB' + NORM.mb; }
                 else if (t === 'siren')     { NORM.h++;  labels[n] = '-H'  + NORM.h; }
                 else if (t === 'heater')    { NORM.e++;  labels[n] = '-E'  + NORM.e; }
@@ -11329,7 +11340,7 @@ You must output exactly this JSON format. The logic code goes as a single string
                 const t = (typeof componentTypes !== 'undefined' && componentTypes[n]) || 'led';
                 if      (t === 'led')    { NORM.p++;  map[n] = 'PF' + NORM.p; }
                 else if (t === 'motor')  { NORM.m++;  map[n] = 'MA' + NORM.m; }
-                else if (t === 'contactor') { NORM.qa++; map[n] = 'QA' + NORM.qa; }
+                else if (t === 'contactor' || (window.Hauptstromkreis && window.Hauptstromkreis.istHauptschuetz(n))) { NORM.qa++; map[n] = 'QA' + NORM.qa; }
                 else if (t === 'valve')  { NORM.mb++; map[n] = 'MB' + NORM.mb; }
                 else if (t === 'siren')  { NORM.h++;  map[n] = 'H'  + NORM.h; }
                 else if (t === 'heater') { NORM.e++;  map[n] = 'E'  + NORM.e; }
@@ -24233,6 +24244,8 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
             if (!_pbActive) {
                 spsState['TRUE'] = true;
                 spsState['FALSE'] = false;
+                // Hilfskontakte des Motorschutzes (hauptstromkreis.js)
+                if (window.Hauptstromkreis) { try { window.Hauptstromkreis.vorLogik(spsState); } catch (e) { console.warn('Hauptstromkreis', e); } }
                 // Elektrische Fehler (elektro-messen.js): ein unterbrochenes Sensorkabel
                 // o. Ä. wirkt schon auf die Eingänge, bevor die Logik rechnet …
                 if (window._elVorLogik) { try { window._elVorLogik(spsState); } catch (e) { console.warn('Elektrik', e); } }
@@ -24244,6 +24257,8 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 if (window._fgNach) { try { window._fgNach(spsState); } catch (e) { console.warn('Count', e); } }
                 // … und auf Spulen, Leuchten und Ventile, die die Logik einschaltet
                 if (window._elNachLogik) { try { window._elNachLogik(spsState); } catch (e) { console.warn('Elektrik', e); } }
+                // Drehstrommotoren an den Hauptkontakten der Schütze (hauptstromkreis.js)
+                if (window.Hauptstromkreis) { try { window.Hauptstromkreis.nachLogik(spsState, deltaMs); } catch (e) { console.warn('Hauptstromkreis', e); } }
                 // 🎬 Recording: Snapshot alle ~50ms (≈20fps)
                 if (_recActive) {
                     const _rt = performance.now() - _recStart;
@@ -25418,7 +25433,9 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 } else if (n.type === 'OUTPUT') {
                     let cType = componentTypes[n.id] || 'led';
                     if (usedAsSource.has(n.id)) {
-                        symMap[n.id] = `-KF${kfCount++}` + (window.configDetails >= 1 ? ` (${n.label})` : '');
+                        // Ein Schütz mit Selbsthaltung schaltet den Motor: Kennbuchstaben QA statt KF
+                        const _hs = window.Hauptstromkreis && window.Hauptstromkreis.istHauptschuetz(n.id);
+                        symMap[n.id] = (_hs ? `-QA${kCount++}` : `-KF${kfCount++}`) + (window.configDetails >= 1 ? ` (${n.label})` : '');
                         n.isRelay = true;
                         let inEdge = graph.edges.find(e => e.targetId === n.id);
                         let srcType = 'relais';
@@ -27984,6 +28001,8 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
             // innerHTML-Reset oben hat die .iec-faded/.iec-focused-Klassen
             // gelöscht.
             try { if (window._iecApplyFocusFilter) window._iecApplyFocusFilter(); } catch(_e) {}
+            // Hauptstromkreis unter dem Steuerstromkreis (hauptstromkreis.js)
+            try { if (window.Hauptstromkreis) window.Hauptstromkreis.zeichnen(circuitContent, _planInfo, symMap); } catch (e) { console.warn('Hauptstromkreis', e); }
             // Ansicht „Blatt.Spalte“ (schaltplan-blatt.js): Blattgrenzen, Spaltennummern, Kontaktspiegel mit Adressen
             try { if (window.configBlattAnsicht && window.SchaltplanBlatt) window.SchaltplanBlatt.ansicht(); } catch (e) { console.warn('Blatt.Spalte', e); }
         }
@@ -44530,7 +44549,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 let deltaMs = (deltaTime * 1000) * window.simSpeed; 
                 factoryObjects.forEach(obj => {
                     if (obj.type === 'spawner_sand') {
-                        let isActive = obj.linkedVar ? resolveLinked(obj, spsState) : true;
+                        let isActive = obj.linkedVar ? resolveLinked(obj, window._antriebState(obj.type)) : true;
                         if (isActive) {
                             obj.timeAccum = (obj.timeAccum || 0) + deltaMs;
                             if (obj.timeAccum >= obj.interval * 1000) {
@@ -44539,7 +44558,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                             }
                         } else { obj.timeAccum = 0; }
                     } else if (obj.type === 'spawner_fluid') {
-                        let isActive = obj.linkedVar ? resolveLinked(obj, spsState) : true;
+                        let isActive = obj.linkedVar ? resolveLinked(obj, window._antriebState(obj.type)) : true;
                         if (isActive) {
                             obj.timeAccum = (obj.timeAccum || 0) + deltaMs;
                             if (obj.timeAccum >= obj.interval * 1000) {
@@ -44550,7 +44569,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                     } else if (obj.type === 'spawner_metall' || obj.type === 'spawner_kunststoff') {
                         // Catch-All wurde durch eine explizite Whitelist ersetzt, damit Plugin-Spawner
                         // (z. B. spawner_special) hier nicht versehentlich als Item-Spawner enden.
-                        let isActive = obj.linkedVar ? resolveLinked(obj, spsState) : true;
+                        let isActive = obj.linkedVar ? resolveLinked(obj, window._antriebState(obj.type)) : true;
                         if (isActive) {
                             // Rückstau: Timer pausieren wenn Spawn-Position durch ein Teil blockiert ist
                             let _spawnX = obj.x + 5 + (obj.spawnXOffset || 0);
@@ -45009,7 +45028,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                     // 1. Plugin-Animationen (Hier feuert der Mechanische Schalter!)
                     // 'mount'-Kinder werden vom Eltern-Plugin positioniert — kein eigenes animate()
                     if (ComponentRegistry[obj.type] && ComponentRegistry[obj.type].animate && obj.attachmentType !== 'mount') {
-                        ComponentRegistry[obj.type].animate(obj, spsState);
+                        ComponentRegistry[obj.type].animate(obj, window._antriebState(obj.type));
                     }
                     if (obj.type === 'taster' || obj.type === 'schalter' || obj.type === 'nothalt') {
                         // Variable-Semantik: spsState→isPressed mapping ist im E-Pneu-Modus direkt (kein NC-Flip).
@@ -45414,7 +45433,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                         }
                     }
                     if (obj.type === 'conveyor') {
-                        obj.isRunning = obj.linkedVar ? resolveLinked(obj, spsState) : true;
+                        obj.isRunning = obj.linkedVar ? resolveLinked(obj, window._antriebState(obj.type)) : true;
                         let _st = obj.startupTime || 0;
                         if (obj._speedFactor === undefined) obj._speedFactor = 0;
                         if (obj.isRunning) {
@@ -46176,6 +46195,8 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 logo: (window.Logo ? window.Logo.exportieren() : null),
                 // Elektrische Fehlersuche (elektro-messen.js): versteckte Fehler im Steckaufbau
                 elFehler: (window.ElMessen ? window.ElMessen.exportieren() : (window._elRoh || null)),
+                // Antriebe im Hauptstromkreis (hauptstromkreis.js)
+                hauptstrom: (window.Hauptstromkreis ? window.Hauptstromkreis.exportieren() : (window._hsRoh || null)),
                 // Freier Aufbau im Steckaufbau (Module + Kabel), gelesen nur beim Laden eines Projekts
                 freierAufbau: (typeof window._fbStandExport === 'function' ? window._fbStandExport() : null)
             };
@@ -47194,6 +47215,8 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 if (window.Logo) { try { window.Logo.importieren(state.logo || null); } catch (e) { console.warn('Logo', e); } }
                 window._fpRoh = state.fluidplan || null;
                 if (window.Fluidplan) { try { window.Fluidplan.importieren(window._fpRoh); } catch (e) { console.warn('Fluidplan', e); } }
+                window._hsRoh = state.hauptstrom || null;
+                if (window.Hauptstromkreis) { try { window.Hauptstromkreis.importieren(window._hsRoh); } catch (e) { console.warn('Hauptstromkreis', e); } }
                 window._elRoh = state.elFehler || null;
                 if (window.ElMessen) { try { window.ElMessen.importieren(window._elRoh); } catch (e) { console.warn('Elektrik', e); } }
                 window.pneuConnections      = state.pneuConnections      || [];
@@ -51475,6 +51498,7 @@ SEL_STEP := (SEL_RAW.cv % <span class="num">6</span>) + <span class="num">1</spa
                 componentTypes[newName] = componentTypes[oldName];
                 delete componentTypes[oldName];
             }
+            if (window.Hauptstromkreis) window.Hauptstromkreis.umbenennen(oldName, newName);
             // 3. Anlage umschreiben (Damit Zylinder/Sensoren nicht den Kontakt verlieren!)
             factoryObjects.forEach(obj => {
                 if (obj.linkedVar        === oldName) obj.linkedVar        = newName;
@@ -84158,12 +84182,13 @@ body.vi-aus .vi{display:none}body.vi-aus .vi-alt{position:static!important;width
 })();
 </script>
 <script src="blatt.js?v=20261122a"></script>
-<script src="schaltplan-blatt.js?v=20261122a"></script>
+<script src="schaltplan-blatt.js?v=20261228b"></script>
 <script src="elektroplan-blatt.js?v=20261122a"></script>
 <script src="plansatz.js?v=20261122a"></script>
 <script src="fluidplan.js?v=20261123g"></script>
 <script src="logo.js?v=20261123d"></script>
 <script src="elektro-netz.js?v=20261228a"></script>
+<script src="hauptstromkreis.js?v=20261228b"></script>
 <script src="elektro-messen.js?v=20261228a"></script>
 <script src="grundlagen-elektro.js?v=20261228a"></script>
 <script src="uebungsanlagen.js?v=20261115d"></script>

@@ -150,6 +150,57 @@ const nahe = (n, ist, soll, tol) => ok(`${n} = ${+soll.toFixed(4)}`, ist != null
   await page.evaluate(() => { const B = GrundlagenE.brett('dreh'); B.aufgabeLaden(1); B.vorlage('dreieck'); B.setzen({ an: true, ansicht: { linien: 'strom' } }); B.messen('Z', 0); });
   await bild(page, 'dreh-dreieck');
 
+  console.log('Halbleiter');
+  await page.click('#ge-fenster [data-bereich="halb"]'); await w(200);
+  const x = await page.evaluate(() => {
+    const B = GrundlagenE.brett('halb'), r = {}, punkt = () => { const p = document.querySelector('[data-punkt]'); return p && p.getAttribute('data-punkt').split(';').map(Number); };
+    // LED
+    B.aufgabeLaden(0); B.vorlage('led'); B.setzen({ werte: { R1: 560 }, an: true, ansicht: { kenn: 'H1' } });
+    r.uf = B.messen('V', 'H1a', 'H1b').wert; r.punkt = punkt(); r.gerade = !!document.querySelector('[data-gerade]');
+    B.setzen({ kabel: [['R1b', 'H1a'], ['H1b', 'Q-']] }); r.i = B.messen('A', 'Q+', 'R1a').wert;
+    B.setzen({ kabel: [['Q+', 'H1a'], ['H1b', 'Q-']] }); r.defekt = B.zustand().defekt; r.tot = B.messen('A', 'Q+', 'R1a').wert;
+    B.setzen({ an: false, ersetzen: true }); r.ersetzt = B.zustand().defekt.length;
+    r.test = B.messen('D', 'H1a', 'H1b').wert; r.sperr = B.messen('D', 'H1b', 'H1a').text; r.si = B.messen('D', 'D1a', 'D1b').wert;
+    B.setzen({ an: true, kabel: [['Q+', 'H1b'], ['H1a', 'R1a'], ['R1b', 'Q-']] }); r.falschrum = B.ergebnis().H1.i;
+    // Z-Diode stabilisiert
+    B.vorlage('z'); B.setzen({ werte: { R1: 220, R2: 1000, UZ: 5.1 }, ansicht: { kenn: 'DZ' } });
+    r.z = [12, 18, 24].map(u => { B.setzen({ werte: { u }, an: true }); return B.messen('V', 'DZa', 'DZb').wert; }); r.zp = punkt();
+    // Transistor
+    B.aufgabeLaden(1); B.vorlage('transistor'); B.setzen({ an: true, ansicht: { kenn: 'T1' } }); r.uce = B.messen('V', 'T1c', 'T1e').wert; r.tp = punkt(); r.feld = [...document.querySelectorAll('[data-bild="kennlinie"] path')].filter(p => /^#(90caf9|1565c0)$/.test(p.getAttribute('stroke')) && p.getAttribute('d').length > 20).length;
+    const k = B.zustand().kabel;
+    B.setzen({ kabel: k.filter(q => q[0] !== 'R2b') }); r.ib = B.messen('A', 'R2b', 'T1b').wert;
+    B.setzen({ kabel: k.filter(q => q[0] !== 'R1b') }); r.ic = B.messen('A', 'R1b', 'T1c').wert;
+    B.setzen({ kabel: k, schalter: { S1: false } }); r.uoff = B.messen('V', 'T1c', 'T1e').wert;
+    // Verstärkerbetrieb: Arbeitspunkt auf Kennlinie und Gerade
+    B.setzen({ schalter: { S1: true }, werte: { R1: 1000, R2: 10000 } }); r.vb = B.ergebnis();
+    // Gleichrichter
+    B.aufgabeLaden(2); B.vorlage('einweg'); B.setzen({ an: true, ansicht: { teil: 'R1', kenn: 'D1' } }); r.e1 = B.messen('V', 'R1a', 'R1b').wert; r.welle = B.messen('W', 'Q+', 'Q-').wert;
+    B.vorlage('bruecke'); const t0 = performance.now(); r.b1 = B.messen('V', 'R1a', 'R1b').wert; r.ms = performance.now() - t0;
+    const kb = B.zustand().kabel; B.setzen({ kabel: kb.filter(q => q[0] !== 'A1') }); r.bi = B.messen('A', 'A1', 'R1a').wert;
+    B.setzen({ kabel: kb }); r.bereich = !!document.querySelector('[data-bereichslinie]');
+    // Eine Diode der Brücke fehlt: nur noch eine Halbwelle
+    B.setzen({ kabel: kb.filter(q => q[0] !== 'D1b') }); r.fehlt = B.messen('V', 'R1a', 'R1b').wert;
+    // Eine Diode verpolt: Kurzschluss
+    B.setzen({ kabel: [['Q+', 'D1a'], ['D1b', 'Q-']], an: true }); r.kurz = B.zustand().ausgeloest;
+    return r;
+  });
+  await aufgabeAmBrett('halb', 0, { R1: 560, UF: x.uf, I: x.i * 1000 });
+  ok('Arbeitspunkt der LED auf der Kennlinie eingezeichnet, mit Gerade', x.gerade && x.punkt && Math.abs(x.punkt[0] - x.uf) < 0.002 && Math.abs(x.punkt[1] - x.i) < 1e-4, x.punkt && x.punkt.join(' V / ') + ' A');
+  ok('LED ohne Vorwiderstand: defekt, kein Strom mehr', x.defekt.join() === 'H1' && Math.abs(x.tot) < 1e-6); ok('… lässt sich ersetzen', x.ersetzt === 0);
+  ok('Diodentest: LED 1,6 bis 1,9 V, Diode 0,45 bis 0,65 V, Sperrrichtung OL', x.test > 1.6 && x.test < 1.9 && x.si > 0.4 && x.si < 0.65 && x.sperr === 'OL', [x.test, x.si, x.sperr].join(' '));
+  nahe('LED falsch herum: kein Strom', x.falschrum, 0, 1e-6);
+  ok('Z-Diode hält 5,1 V von 12 bis 24 V', x.z.every(u => Math.abs(u - 5.1) < 0.2), x.z.map(u => u.toFixed(3)).join(' ')); ok('… Arbeitspunkt mit positivem IZ', x.zp && x.zp[1] > 0.05, x.zp && x.zp.join(' / '));
+  ok('Transistor durchgeschaltet: UCE unter 0,3 V', x.uce > 0 && x.uce < 0.3, x.uce.toFixed(3));
+  ok('… Kennlinienfeld mit eigener Kennlinie gezeichnet', x.feld >= 5, x.feld);
+  ok('… Arbeitspunkt auf der Kennlinie', x.tp && Math.abs(x.tp[1] - x.ic) < 0.0005, x.tp && x.tp.join(' / '));
+  await aufgabeAmBrett('halb', 1, { IB: x.ib * 1000, IC: x.ic * 1000, 'UCE bei S1 offen': x.uoff });
+  await aufgabeAmBrett('halb', 2, { 'Ud Einweg': x.e1, 'Ud Brücke': x.b1, 'Id Brücke': x.bi * 1000 });
+  nahe('Wechselspannung der Quelle', x.welle, 24, 0.15); nahe('Diode der Brücke fehlt: halbe Spannung', x.fehlt / x.b1, 0.5, 0.01); ok('Durchlaufener Teil der Kennlinie markiert', x.bereich);
+  ok('Diode als Kurzschluss: Sicherung löst aus', x.kurz); ok('Brücke rechnen und zeichnen unter 500 ms', x.ms < 500, x.ms.toFixed(0) + ' ms');
+  await page.evaluate(() => { const B = GrundlagenE.brett('halb'); B.vorlage('bruecke'); B.setzen({ an: true }); B.messen('V', 'R1a', 'R1b'); }); await bild(page, 'halb-bruecke');
+  await page.evaluate(() => { const B = GrundlagenE.brett('halb'); B.aufgabeLaden(0); B.vorlage('led'); B.setzen({ an: true, werte: { R1: 560 }, ansicht: { kenn: 'H1', teil: 'H1' } }); B.messen('V', 'H1a', 'H1b'); }); await bild(page, 'halb-led');
+  await page.evaluate(() => { const B = GrundlagenE.brett('halb'); B.vorlage('transistor'); B.setzen({ an: true, werte: { R1: 1000, R2: 10000 }, ansicht: { kenn: 'T1', teil: 'T1' } }); B.messen('V', 'T1c', 'T1e'); }); await bild(page, 'halb-transistor');
+
   console.log('Englisch');
   const en = await seite('en');
   await en.evaluate(() => GrundlagenE.oeffnen('wechsel')); await en.waitForTimeout(500);
@@ -168,6 +219,7 @@ const nahe = (n, ist, soll, tol) => ok(`${n} = ${+soll.toFixed(4)}`, ist != null
     await en.click(s + '[data-a="netz"]'); await sammeln();
     for (const m of await en.evaluate(s => [...document.querySelectorAll(s + '[data-modus]')].map(b => b.dataset.modus), s)) {
       await en.evaluate(([b, m]) => { const B = GrundlagenE.brett(b); B.setzen({ ansicht: { werte: true } }); B.messen(m, m === 'Z' ? 0 : 'A1', 'B1'); }, [id, m]); await sammeln();
+      if (id === 'halb') { await en.evaluate(() => GrundlagenE.brett('halb').setzen({ an: true, werte: { art: 'gleich', u: 12 }, kabel: [['Q+', 'H1a'], ['H1b', 'Q-']] })); await sammeln(); }
       if (m !== 'O') { await en.click(s + '[data-a="pruefen"]'); await sammeln(); }
     }
     ok(id + ': keine deutschen Reste', reste.size === 0, [...reste].join(' | '));

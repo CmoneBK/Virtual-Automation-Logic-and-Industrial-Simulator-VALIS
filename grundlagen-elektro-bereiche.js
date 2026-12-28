@@ -6,6 +6,9 @@
  *             Frequenz; Effektivwerte, Zeigerbild, Linienbild, Leistung
  *   dreh      Drehstrom: drei Stränge in Stern oder Dreieck, Neutralleiter
  *             abklemmbar; Leiter- und Strangwerte, Neutralleiterstrom
+ *   halb      Halbleiter: Dioden, LED, Z-Diode und Transistor an Gleich- oder
+ *             Wechselspannung; Kennlinie mit Arbeitspunkt, Linienbild. Ohne
+ *             Glättungskondensator: gerechnet wird jeder Zeitpunkt einzeln.
  *
  * brett(def) baut ein Steckbrett mit Kabeln, Messspitzen, Stromzange,
  * Vorlagen und Aufgaben. Was einen Bereich ausmacht (Bauteile, Quelle,
@@ -52,6 +55,7 @@
     const auswahl = (B, k, liste, e, namen) => `<select data-wert="${k}">${liste.map(v => `<option value="${v}"${B.Z.w[k] === v ? ' selected' : ''}>${namen && namen[v] || einheit(v, e)}</option>`).join('')}</select>`;
     const regler = (B, k, min, max, schritt, e) => `<input type="range" data-wert="${k}" min="${min}" max="${max}" step="${schritt}" value="${B.Z.w[k]}" style="width:100px"><input type="number" data-wert="${k}" min="${min}" max="${max}" step="${schritt}" value="${B.Z.w[k]}"> <span>${e}</span>`;
 
+    const LED_FARBE = { led_rot: '#f44336', led_gelb: '#ffc107', led_gruen: '#4caf50', led_blau: '#2196f3', led_weiss: '#e3f2fd' };
     // ---------- Bauteile zeichnen ----------
     const text = (p, x, y, t, a) => { const e = s('text', Object.assign({ x, y, fill: '#263238', 'font-size': 11 }, a), p); e.textContent = t; return e; };
     const strich = (p, d, a) => s('path', Object.assign({ d, fill: 'none', stroke: '#263238', 'stroke-width': 2 }, a), p);
@@ -65,6 +69,23 @@
             s('rect', { x: x - 13, y: 190, width: 26, height: 60, fill: ab ? '#ffcdd2' : '#fff', stroke: '#263238', 'stroke-width': 2 }, p);
             [[t.klemmen[0], Y_A - 14], [t.klemmen[1], Y_B + 22]].forEach(([n, y]) => text(p, x - 24, y + 4, n, { fill: '#546e7a', 'font-size': 10 }));
         },
+        // Diode und LED: Anode oben. Z-Diode: Katode oben (Betrieb in Sperrrichtung)
+        diode(p, x, t, B) {
+            const z = t.art === 'z', led = t.art === 'led', ab = B.Z.defekt[t.id];
+            const hell = led && B.L && !ab ? Math.max(0, Math.min(1, B.L.mittel(t.id) / 0.02)) : 0;
+            strich(p, `M${x} ${Y_A} V${ab ? 196 : 208} M${x} 232 V${Y_B}`);
+            if (hell > 0.02) s('circle', { cx: x, cy: 220, r: 12 + 10 * hell, fill: LED_FARBE[B.Z.w.led], opacity: (0.15 + 0.5 * hell).toFixed(2), class: 'ge-lampe' }, p);
+            strich(p, z ? `M${x} 208 L${x - 11} 232 H${x + 11} Z` : `M${x} 232 L${x - 11} 208 H${x + 11} Z`, { fill: ab ? '#ffcdd2' : led ? LED_FARBE[B.Z.w.led] : '#fff' });
+            strich(p, z ? `M${x - 11} 214 V208 H${x + 11}` : `M${x - 11} 232 H${x + 11}`, { 'stroke-width': 3 });
+            if (led) strich(p, `M${x - 13} 212 l-9 -7 m0 5 v-5 h5 M${x - 13} 222 l-9 -7 m0 5 v-5 h5`, { 'stroke-width': 1.3 });
+        },
+        npn(p, x, t, B) {
+            s('circle', { cx: x - 6, cy: 220, r: 21, fill: B.Z.defekt[t.id] ? '#ffcdd2' : '#fff', stroke: '#263238', 'stroke-width': 1.5 }, p);
+            strich(p, `M${x - 44} 220 H${x - 14} M${x} ${Y_A} V206 L${x - 14} 215 M${x - 14} 225 L${x} 234 V${Y_B}`);
+            strich(p, `M${x - 14} 208 V232`, { 'stroke-width': 4 });
+            s('path', { d: `M${x} 234 l-9 -1 l4.5 -6.5 Z`, fill: '#263238' }, p);
+            [['C', x - 16, Y_A + 4], ['B', x - 44, 206], ['E', x - 16, Y_B + 4]].forEach(([n, a, b]) => text(p, a, b, n, { fill: '#546e7a', 'text-anchor': 'middle' }));
+        },
         schalter(p, x, t, B) {
             const zu = B.Z.schalter[t.id];
             const g = s('g', { class: 'ge-schalter', 'data-s': t.id, style: 'cursor:pointer' }, p);
@@ -73,6 +94,8 @@
             strich(g, `M${x} 240 L${zu ? x : x - 16} ${zu ? 200 : 203}`, { 'stroke-width': 3 });
         }
     };
+
+    ZEICHEN.led = ZEICHEN.z = ZEICHEN.diode;
 
     // ---------- Diagramme ----------
     // Aufrunden auf 1, 2, 5 · 10ⁿ für die Achsen
@@ -152,15 +175,17 @@
         const Z = {
             w: Object.assign({}, def.werte), schalter: {}, an: false, ausgeloest: false,
             kabel: [], rot: null, com: null, zange: null, modus: Object.keys(def.modi)[0], werkzeug: 'kabel', start: null,
-            aufgabe: 0, ansicht: Object.assign({}, def.ansicht), meldung: ''
+            aufgabe: 0, ansicht: Object.assign({}, def.ansicht), meldung: '', defekt: {}
         };
         const buchse = (id, x, y, knoten, farbe) => { BUCHSEN[id] = { id, x, y, knoten: knoten || id, farbe: farbe || '#212121' }; };
         def.quelle.buchsen.forEach(b => buchse(...b));
         def.teile.forEach(t => {
+            if (t.buchsen) { t.buchsen.forEach(b => buchse(...b)); return; }
             buchse(t.id + 'a', t.x, Y_A); buchse(t.id + 'b', t.x, Y_B);
             if (t.art === 'schalter') Z.schalter[t.id] = true;
         });
-        for (let i = 1; i <= 6; i++) { buchse('A' + i, 200 + (i - 1) * 86, 70, 'LA'); buchse('B' + i, 200 + (i - 1) * 86, 370, 'LB'); }
+        const SCHIENE = def.schiene || 86;       // Abstand der Buchsen auf den Verteilerleisten
+        for (let i = 1; i <= 6; i++) { buchse('A' + i, 200 + (i - 1) * SCHIENE, 70, 'LA'); buchse('B' + i, 200 + (i - 1) * SCHIENE, 370, 'LB'); }
         const B = { def, Z, BUCHSEN, svg: null, seite: null, L: null };
         const kn = b => BUCHSEN[b].knoten;
 
@@ -250,9 +275,9 @@
             const svg = B.svg; svg.innerHTML = '';
             def.quelle.zeichnen(svg, B);
             [['A', 70], ['B', 370]].forEach(([n, y]) => {
-                s('rect', { x: 180, y: y - 16, width: 470, height: 32, rx: 4, fill: '#cfd8dc', stroke: '#90a4ae' }, svg);
-                strich(svg, `M200 ${y} H630`, { stroke: '#78909c', 'stroke-width': 3 });
-                text(svg, 656, y + 4, 'Verteilerleiste ' + n, { fill: '#546e7a', 'font-size': 10 });
+                s('rect', { x: 180, y: y - 16, width: 40 + 5 * SCHIENE, height: 32, rx: 4, fill: '#cfd8dc', stroke: '#90a4ae' }, svg);
+                strich(svg, `M200 ${y} h${5 * SCHIENE}`, { stroke: '#78909c', 'stroke-width': 3 });
+                text(svg, 226 + 5 * SCHIENE, y + 4, 'Verteilerleiste ' + n, { fill: '#546e7a', 'font-size': 10 });
             });
             def.teile.forEach(t => {
                 ZEICHEN[t.art](svg, t.x, t, B);
@@ -360,7 +385,7 @@
             const v = def.vorlagen.find(x => x.id === id);
             Z.kabel = kabelListe(v ? v.kabel : []);
             Object.assign(Z.schalter, v && v.schalter); Object.assign(Z.w, v && v.werte);
-            Z.rot = Z.com = Z.start = Z.zange = null; Z.ausgeloest = false;
+            Z.rot = Z.com = Z.start = Z.zange = null; Z.ausgeloest = false; Z.defekt = {};
             // Ein Umbau geschieht spannungsfrei
             if (def.stromlosStecken) Z.an = false;
             B.zeichnen();
@@ -369,12 +394,13 @@
         BRETTER[def.id] = {
             AUFGABEN: def.aufgaben, BUCHSEN, vorlage: B.vorlage, aufgabeLaden: B.aufgabeLaden,
             aufgabePruefen: (i, w) => pruefeFelder(def.aufgaben[i].felder, w),
-            zustand: () => ({ an: Z.an, ausgeloest: Z.ausgeloest, werte: Object.assign({}, Z.w), schalter: Object.assign({}, Z.schalter), kabel: Z.kabel.map(k => [k.a, k.b]) }),
+            zustand: () => ({ an: Z.an, ausgeloest: Z.ausgeloest, defekt: Object.keys(Z.defekt), werte: Object.assign({}, Z.w), schalter: Object.assign({}, Z.schalter), kabel: Z.kabel.map(k => [k.a, k.b]) }),
             setzen: o => {
                 Z.meldung = '';
                 Object.assign(Z.w, o.werte); Object.assign(Z.schalter, o.schalter); Object.assign(Z.ansicht, o.ansicht);
                 if (o.kabel) { Z.kabel = kabelListe(o.kabel); Z.zange = null; }
                 if (o.an != null) { Z.an = !!o.an; Z.ausgeloest = false; }
+                if (o.ersetzen) Z.defekt = {};
                 B.zeichnen();
             },
             // messen('V', rot, com) oder messen('Z', Nummer des Kabels)
@@ -630,5 +656,223 @@
                   felder: [['IN', 'A', 4], ['UZ1 ohne N', 'V', 230 - us], ['UZ2 ohne N', 'V', Math.hypot(115 + us, uL / 2)]] }
             ];
         })()
+    });
+
+    // =================================================================
+    // Halbleiter
+    // =================================================================
+    const H_TEILE = [['R1', 'r'], ['R2', 'r'], ['D1', 'diode'], ['D2', 'diode'], ['D3', 'diode'], ['D4', 'diode'], ['H1', 'led'], ['DZ', 'z'], ['S1', 'schalter']]
+        .map(([id, art], i) => ({ id, art, x: 215 + i * 62, name: id }))
+        .concat({ id: 'T1', art: 'npn', x: 815, name: 'T1', buchsen: [['T1c', 815, Y_A], ['T1e', 815, Y_B], ['T1b', 771, 220]] });
+    const H_R = [47, 100, 220, 330, 470, 560, 680, 1000, 2200, 4700, 10000], H_RI = 0.5, PUNKTE = 120;
+    // Darüber geht das Bauteil kaputt und unterbricht (A, Spitzenwert)
+    const GRENZE = { H1: 0.05, DZ: 0.25, T1: 1, basis: 0.2 };
+    const quelleBei = (w, grad) => w.art === 'wechsel' ? w.u * Math.SQRT2 * Math.sin(grad * Math.PI / 180) : w.u;
+    // Halbleiter der Schaltung in der Form des Rechenkerns, ohne defekte
+    const halbleiter = (B, ohne) => H_TEILE.filter(t => /^(diode|led|z|npn)$/.test(t.art) && !B.Z.defekt[t.id] && t.id !== ohne).map(t =>
+        t.art === 'npn' ? { id: t.id, typ: 'npn', c: 'T1c', b: 'T1b', e: 'T1e' }
+            : t.art === 'z' ? { id: t.id, typ: 'z', uz: B.Z.w.UZ, a: t.id + 'b', b: t.id + 'a' }
+                : { id: t.id, typ: t.art === 'led' ? B.Z.w.led : 'diode', a: t.id + 'a', b: t.id + 'b' });
+    const oben = id => id === 'T1' ? 'T1c' : id + 'a', unten = id => id === 'T1' ? 'T1e' : id + 'b';
+    // Ströme und Spannungen als Listen: ein Wert bei Gleichspannung, sonst eine Periode.
+    // Stromrichtung bei allen Bauteilen von der oberen zur unteren Buchse.
+    function rechneHalb(B, aktiv) {
+        const w = B.Z.w, zweige = B.zweige(true), hl = halbleiter(B);
+        const netz = grad => ({ zweige, halbleiter: hl, fest: [['Q-', 0]], quellen: [{ p: 'Q+', m: 'Q-', u: quelleBei(w, grad), ri: H_RI }] });
+        const liste = !aktiv ? [new Map()] : w.art === 'wechsel' ? N.periode(netz, PUNKTE).map(x => x.U || new Map()) : [N.gleich(netz(0)) || new Map()];
+        const u = k => liste.map(U => U.get(k) || 0), strom = {};
+        zweige.forEach(z => { if (z.id) strom[z.id] = liste.map(U => z.g * ((U.get(z.a) || 0) - (U.get(z.b) || 0))); });
+        hl.forEach(x => {
+            const i = liste.map(U => N.halbleiterStrom(x, U));
+            if (x.typ === 'npn') { strom[x.id] = i.map(q => q.c); strom.basis = i.map(q => q.b); } else strom[x.id] = x.typ === 'z' ? i.map(q => -q) : i;
+        });
+        const null0 = liste.map(() => 0);
+        const L = {
+            u, i: id => strom[id] || null0,
+            spannung: id => { const a = u(oben(id)), b = u(unten(id)); return a.map((x, k) => x - b[k]); },
+            mittel: id => N.mittelwert(strom[id] || null0), aktiv, zweige, wechsel: liste.length > 1
+        };
+        L.quelle = u('Q+');
+        L.iQuelle = aktiv ? L.quelle.map((x, k) => (quelleBei(w, k * 360 / PUNKTE) - x) / H_RI) : null0;
+        return L;
+    }
+    const spitze = l => Math.max(...l.map(Math.abs));
+    // Welligkeit als Effektivwert des Wechselanteils, wie ein übliches Multimeter
+    const wechselanteil = l => { const m = N.mittelwert(l); return N.effektivwert(l.map(x => x - m)); };
+    const diff = (B, a, b) => { const x = B.L.u(a), y = B.L.u(b); return x.map((v, k) => v - y[k]); };
+
+    // Kennlinie des gewählten Bauteils mit Arbeitspunkt und Arbeitsgerade
+    const stufe = v => { if (!(v > 1e-9)) return 1; const z = Math.pow(10, Math.floor(Math.log10(v))); return [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map(f => f * z).find(x => x >= v * 0.999); };
+    function kennlinie(svg, B) {
+        svg.innerHTML = '';
+        const id = B.Z.ansicht.kenn, L = B.L, w = B.Z.w, teil = halbleiter({ Z: { w, defekt: {} } }).find(x => x.id === id);
+        const X0 = 40, X1 = 246, Y0 = 166, Y1 = 22, us = L.spannung(id), is = L.i(id), ib = id === 'T1' ? N.mittelwert(L.i('basis')) : 0;
+        // Strom des Bauteils allein bei der Spannung u (oben gegen unten)
+        const strom = (u, basis) => {
+            if (id === 'T1') { const U = N.gleich({ fest: [['T1e', 0], ['T1c', u]], stroeme: [['T1b', basis === undefined ? Math.max(0, ib) : basis]], halbleiter: [teil] }); return U ? N.halbleiterStrom(teil, U).c : NaN; }
+            const U = new Map([[id + 'a', u], [id + 'b', 0]]), i = N.halbleiterStrom(teil, U);
+            return id === 'DZ' ? -i : i;
+        };
+        // Arbeitsgerade: Was der Rest der Schaltung bei der Spannung u liefert
+        const rest = u => {
+            const U = N.gleich({ zweige: L.zweige, halbleiter: halbleiter(B, id), fest: [['Q-', 0]],
+                quellen: [{ p: 'Q+', m: 'Q-', u: w.u, ri: H_RI }, { p: oben(id), m: unten(id), u, ri: 0.01 }] });
+            return U && U.has(oben(id)) ? (U.get(oben(id)) - U.get(unten(id)) - u) / 0.01 : 0;
+        };
+        const gerade = [], an = L.aktiv && !L.wechsel && !B.Z.defekt[id];
+        let u0 = 0, ik = 0;
+        if (an) { ik = rest(0); if (Math.abs(ik) > 1e-5) { u0 = w.u * Math.sign(ik); for (let k = 0; k <= 12; k++) gerade.push([u0 * k / 12, rest(u0 * k / 12)]); } }
+        const norm = { T1: 5, DZ: w.UZ * 1.2, H1: 3.5 }[id] || 1, tot = B.Z.defekt[id] ? 0 : 1;
+        let uMax = stufe(Math.max(u0, tot * Math.max(...us), gerade.length ? 0 : norm));
+        let uMin = Math.min(u0, tot * Math.min(...us)) < -0.05 ? -stufe(-Math.min(u0, tot * Math.min(...us))) : 0;
+        let iMax = stufe(Math.max(ik, tot * Math.max(...is) * 1.1, gerade.length ? 0 : 0.02));
+        const iMin = Math.min(ik, tot * Math.min(...is)) < -1e-4 ? -stufe(-Math.min(ik, tot * Math.min(...is))) : 0;
+        // Sperrbereich: bei Wechselspannung nur angeschnitten, sonst gleiche Teilung
+        if (uMin < 0) { if (L.wechsel) uMin = -uMax; else uMax = Math.max(uMax, -uMin / 3); }
+        if (iMin < 0) iMax = Math.max(iMax, -iMin);
+        const px = u => X0 + (u - uMin) / (uMax - uMin) * (X1 - X0), py = i => Y0 - (i - iMin) / (iMax - iMin) * (Y0 - Y1);
+        const klemm = i => Math.max(iMin, Math.min(iMax, i)), f = iMax < 1 ? 1000 : 1;
+        for (let q = 0; q <= 4; q++) {
+            const x = X0 + (X1 - X0) * q / 4, y = Y0 - (Y0 - Y1) * q / 4;
+            strich(svg, `M${x} ${Y0} V${Y1} M${X0} ${y} H${X1}`, { stroke: '#e0e0e0', 'stroke-width': 1 });
+            text(svg, x, Y0 + 12, fmt(uMin + (uMax - uMin) * q / 4, 2), { 'text-anchor': 'middle', 'font-size': 9 });
+            text(svg, X0 - 4, y + 3, fmt((iMin + (iMax - iMin) * q / 4) * f, 1), { 'text-anchor': 'end', 'font-size': 9 });
+        }
+        strich(svg, `M${X0} ${py(0)} H${X1} M${px(0)} ${Y0} V${Y1}`, { stroke: '#78909c', 'stroke-width': 1 });
+        const nu = { T1: 'UCE', DZ: 'UZ', H1: 'UF' }[id] || 'U', ni = { T1: 'IC', DZ: 'IZ' }[id] || 'I';
+        text(svg, X1, Y0 + 23, nu + ' in V', { 'text-anchor': 'end', 'font-size': 10 }); text(svg, 4, 12, ni + (f > 1 ? ' in mA' : ' in A'), { 'font-size': 10 });
+        // Kennlinie: im steilen Teil fein genug abtasten
+        const kurve = basis => {
+            const l = [], M = 160;
+            for (let k = 0; k <= M; k++) {
+                const a = k / M, u = uMin < 0 ? uMin + (uMax - uMin) * a : uMax * a * a, i = strom(u, basis);
+                if (isFinite(i)) l.push([u, Math.abs(i) < iMax * 1e-2 ? Math.max(i, iMin) : i]);
+            }
+            return l;
+        };
+        const weg = l => { let d = '', vor = null; l.forEach(q => {
+            const drin = q[1] <= iMax && q[1] >= iMin && q[0] >= uMin - 1e-9;
+            if (vor && vor.drin !== drin && q[0] >= uMin && vor.q[0] >= uMin) {    // am Rand abschneiden
+                const g = (vor.drin ? q[1] : vor.q[1]) > iMax ? iMax : iMin, a = (g - vor.q[1]) / (q[1] - vor.q[1]), x = vor.q[0] + a * (q[0] - vor.q[0]);
+                d += (vor.drin ? 'L' : 'M') + px(x).toFixed(1) + ' ' + py(g).toFixed(1) + ' ';
+                if (drin) d += 'L' + px(q[0]).toFixed(1) + ' ' + py(q[1]).toFixed(1) + ' ';
+            } else if (drin) d += (d ? 'L' : 'M') + px(q[0]).toFixed(1) + ' ' + py(q[1]).toFixed(1) + ' ';
+            vor = { q, drin };
+        }); return d; };
+        // Transistor: Kennlinienfeld für vier Basisströme als Hintergrund
+        if (id === 'T1') [0.25, 0.5, 0.75, 1].forEach(q => strich(svg, weg(kurve(iMax * 0.95 * q / 200)), { stroke: '#90caf9', 'stroke-width': 1.3 }));
+        strich(svg, weg(kurve()), { stroke: '#1565c0', 'stroke-width': 2.2 }).setAttribute('data-kennlinie', id);
+        if (id === 'T1' && L.aktiv) text(svg, X1, 12, 'IB = ' + ampere(ib), { 'text-anchor': 'end', fill: '#1565c0', 'font-weight': 'bold' });
+        if (gerade.length) strich(svg, weg(gerade), { stroke: '#2e7d32', 'stroke-width': 1.8 }).setAttribute('data-gerade', '1');
+        if (an && gerade.length) s('circle', { cx: px(us[0]), cy: py(klemm(is[0])), r: 5, fill: '#d84315', stroke: '#fff', 'stroke-width': 1.5, 'data-punkt': us[0].toFixed(3) + ';' + is[0].toFixed(5) }, svg);
+        // Wechselspannung: durchlaufener Teil der Kennlinie
+        if (L.aktiv && L.wechsel && tot && spitze(us) > 0.01) {
+            const l = us.map((u, k) => [u, is[k]]).sort((a, b) => a[0] - b[0]);
+            strich(svg, weg(l), { stroke: '#d84315', 'stroke-width': 4, opacity: 0.55 }).setAttribute('data-bereichslinie', '1');
+        }
+    }
+
+    // Musterlösungen mit dem Rechenkern (Innenwiderstand der Quelle inbegriffen)
+    const mitQuelle = (u, zweige, hl) => N.gleich({ fest: [['-', 0]], quellen: [{ p: '+', m: '-', u, ri: H_RI }], zweige, halbleiter: hl });
+    const wid = (a, b, ohmwert) => ({ a, b, g: 1 / ohmwert });
+    const einmal = f => { let w = null; return () => w || (w = f()); };
+    const LOESUNG = [
+        einmal(() => { const led = { typ: 'led_rot', a: 'x', b: '-' }, U = mitQuelle(12, [wid('+', 'x', 560)], [led]); return [['R1', 'Ω', 560], ['UF', 'V', U.get('x')], ['I', 'mA', N.halbleiterStrom(led, U) * 1000]]; }),
+        einmal(() => { const T = { typ: 'npn', c: 'c', b: 'b', e: '-' }, U = mitQuelle(12, [wid('+', 'c', 100), wid('+', 'b', 1000)], [T]), i = N.halbleiterStrom(T, U); return [['IB', 'mA', i.b * 1000], ['IC', 'mA', i.c * 1000], ['UCE bei S1 offen', 'V', 12]]; }),
+        einmal(() => {
+            const D = (a, b) => ({ typ: 'diode', a, b }), ud = (hl, a, b) => N.mittelwert(N.periode(g => ({ fest: [['-', 0]], quellen: [{ p: '+', m: '-', u: 24 * Math.SQRT2 * Math.sin(g * Math.PI / 180), ri: H_RI }], zweige: [wid(a, b, 100)], halbleiter: hl }), PUNKTE).map(x => x.U.get(a) - x.U.get(b)));
+            const e = ud([D('+', 'x')], 'x', '-'), b = ud([D('+', 'p'), D('-', 'p'), D('m', '+'), D('m', '-')], 'p', 'm');
+            return [['Ud Einweg', 'V', e], ['Ud Brücke', 'V', b], ['Id Brücke', 'mA', b * 10]];
+        })
+    ];
+    const H_AUSWAHL = ['R1', 'R2', 'D1', 'D2', 'D3', 'D4', 'H1', 'DZ', 'T1'];
+    brett({
+        id: 'halb', name: 'Halbleiter', breite: 910, schiene: 118,
+        werte: { art: 'gleich', u: 12, R1: 560, R2: 1000, led: 'led_rot', UZ: 5.1 },
+        ansicht: { kenn: 'H1', teil: 'R1' },
+        teile: H_TEILE,
+        quelle: {
+            titel: 'Netzteil und Bauteile',
+            buchsen: [['Q+', 90, 170, 'Q+', '#c62828'], ['Q-', 90, 270, 'Q-', '#1565c0']],
+            zeichnen(svg, B) {
+                const Z = B.Z, aus = !Z.an || Z.ausgeloest, ac = Z.w.art === 'wechsel';
+                s('rect', { x: 20, y: 120, width: 140, height: 190, rx: 8, fill: '#37474f', stroke: '#263238' }, svg);
+                text(svg, 90, 142, 'Netzteil', { 'text-anchor': 'middle', fill: '#fff', 'font-size': 13, 'font-weight': 'bold' });
+                s('rect', { x: 38, y: 196, width: 104, height: 38, rx: 3, fill: '#0b2e13' }, svg);
+                text(svg, 134, 222, Z.ausgeloest ? 'ÜBERLAST' : aus ? '-- V' : fmt(Z.w.u, 1) + (ac ? ' V~' : ' V'), { 'text-anchor': 'end', fill: Z.ausgeloest ? '#ff5252' : aus ? '#2e7d32' : '#76ff03', 'font-size': 17, 'font-weight': 'bold' });
+                text(svg, 108, 175, ac ? '~' : '+', { fill: '#fff', 'font-size': 16, 'font-weight': 'bold' }); text(svg, 108, 275, ac ? '~' : '−', { fill: '#fff', 'font-size': 16, 'font-weight': 'bold' });
+                text(svg, 90, 300, Z.an ? (Z.ausgeloest ? 'Sicherung ausgelöst' : 'ein') : 'aus', { 'text-anchor': 'middle', fill: '#b0bec5', 'font-size': 10 });
+            }
+        },
+        leitwert: (t, B) => t.art === 'r' ? 1 / B.Z.w[t.id] : null,
+        beschriftung(t, B) {
+            const w = B.Z.w;
+            if (B.Z.defekt[t.id]) return ['defekt'];
+            return t.art === 'r' ? [einheit(w[t.id], 'Ω')] : t.art === 'z' ? [einheit(w.UZ, 'V')] : [];
+        },
+        rechne: rechneHalb,
+        ueberlast(B) {
+            for (let runde = 0; runde < 4; runde++) {
+                const zu = ['H1', 'DZ', 'T1'].filter(id => !B.Z.defekt[id] && (spitze(B.L.i(id)) > GRENZE[id] || (id === 'T1' && spitze(B.L.i('basis')) > GRENZE.basis)));
+                if (!zu.length) break;
+                zu.forEach(id => { B.Z.defekt[id] = true; });
+                B.L = rechneHalb(B, true);
+            }
+            return spitze(B.L.iQuelle) > 2;
+        },
+        aktion(a, B) { if (a === 'ersetzen') { B.Z.defekt = {}; B.Z.an = false; } },
+        modi: {
+            V: { knopf: 'V⎓ Spannung', innen: 'V', hinweis: 'Gleichspannung (Mittelwert): parallel zum Bauteil messen.',
+                 messen: (B, a, b) => { const v = N.mittelwert(diff(B, a, b)); return { text: volt(v), wert: v }; } },
+            W: { knopf: 'V~ Spannung', innen: 'V', hinweis: 'Effektivwert des Wechselanteils: parallel zum Bauteil messen.',
+                 messen: (B, a, b) => { const v = wechselanteil(diff(B, a, b)); return { text: volt(v), wert: v }; } },
+            A: { knopf: 'A⎓ Strom', innen: 'A', hinweis: 'Gleichstrom (Mittelwert): Messgerät in den Stromweg legen (Kabel auftrennen).',
+                 messen: B => { if (B.Z.ausgeloest) return { text: '0 mA', wert: 0, hinweis: 'Die Sicherung hat ausgelöst.' }; const i = B.L.mittel('MESSER'); return { text: ampere(i), wert: i }; } },
+            D: { knopf: 'Diodentest', hinweis: 'Diodentest: Netzteil aus. Rot an die Anode, COM an die Katode.',
+                 messen: (B, a, b) => {
+                     if (B.Z.an) return { text: 'Err', wert: null, hinweis: 'Diodentest nur spannungsfrei: Netzteil ausschalten.' };
+                     if (a === b) return { text: volt(0), wert: 0 };
+                     const U = N.gleich({ zweige: B.zweige(false), halbleiter: halbleiter(B), fest: [[b, 0]], quellen: [{ p: a, m: b, u: 3, ri: 2000 }] });
+                     const u = U ? U.get(a) : 3;
+                     return u > 2.8 ? { text: 'OL', wert: Infinity, hinweis: 'Sperrrichtung oder offen: Es fließt kein Strom.' } : { text: fmt(u, 3) + ' V', wert: u };
+                 } }
+        },
+        einstellen: B => `
+            <div class="ge-reihe">${auswahl(B, 'art', ['gleich', 'wechsel'], '', { gleich: 'Gleichspannung', wechsel: 'Wechselspannung 50 Hz' })}</div>
+            <div class="ge-reihe"><span style="width:14px">U</span>${regler(B, 'u', 0, 24, 0.5, 'V')}</div>
+            <div class="ge-reihe">R1 ${auswahl(B, 'R1', H_R, 'Ω')} R2 ${auswahl(B, 'R2', H_R, 'Ω')}</div>
+            <div class="ge-reihe">H1 ${auswahl(B, 'led', Object.keys(LED_FARBE), '', { led_rot: 'LED rot', led_gelb: 'LED gelb', led_gruen: 'LED grün', led_blau: 'LED blau', led_weiss: 'LED weiß' })} DZ ${auswahl(B, 'UZ', [3.3, 5.1, 9.1, 12], 'V')}</div>`,
+        anzeige(B) {
+            const z = (n, w) => `<tr><td>${n}</td><td>${w}</td></tr>`, kaputt = Object.keys(B.Z.defekt);
+            return `<h4>Grenzwerte</h4><table class="ge-tab">${z('LED H1', '20 mA')}${z('Z-Diode DZ', '250 mA')}${z('Transistor T1, Kollektor', '1 A')}${z('Transistor T1, Basis', '200 mA')}</table>`
+                + (kaputt.length ? `<div class="ge-falsch"><b>Bauteil defekt:</b> <span>${kaputt.join(', ')}</span></div><div>Der Strom war zu groß. Prüfe die Schaltung und den Vorwiderstand.</div><div class="ge-reihe"><button type="button" data-a="ersetzen">Bauteil ersetzen</button></div>` : '');
+        },
+        ergebnis(B) { const m = {}; H_AUSWAHL.forEach(id => { m[id] = { u: N.mittelwert(B.L.spannung(id)), i: B.L.mittel(id) }; }); return Object.assign(m, { basis: B.L.mittel('basis') }); },
+        bilder: [
+            { id: 'kennlinie', titel: 'Kennlinie', breite: 260,
+              leiste: B => `<select data-ansicht="kenn">${[['D1', 'Diode D1'], ['H1', 'LED H1'], ['DZ', 'Z-Diode DZ'], ['T1', 'Transistor T1']].map(([k, n]) => `<option value="${k}"${B.Z.ansicht.kenn === k ? ' selected' : ''}>${n}</option>`).join('')}</select>`,
+              zeichnen: kennlinie },
+            { id: 'linien', titel: 'Linienbild', breite: 470,
+              leiste: B => `<select data-ansicht="teil">${H_AUSWAHL.map(k => `<option value="${k}"${B.Z.ansicht.teil === k ? ' selected' : ''}>${k}</option>`).join('')}</select>`,
+              zeichnen(svg, B) {
+                  const id = B.Z.ansicht.teil, ganz = l => l.length > 1 ? l.concat(l[0]) : new Array(PUNKTE + 1).fill(l[0]);
+                  linienbild(svg, [{ n: 'u Netzteil', farbe: '#90a4ae', art: 'u', w: ganz(B.L.quelle) }, { n: 'u ' + id, farbe: '#1565c0', art: 'u', w: ganz(B.L.spannung(id)) }, { n: 'i ' + id, farbe: '#ef6c00', art: 'i', w: ganz(B.L.i(id)) }], 0.02);
+              } }
+        ],
+        vorlagen: [
+            { id: 'led', name: 'LED', werte: { art: 'gleich' }, kabel: [['Q+', 'R1a'], ['R1b', 'H1a'], ['H1b', 'Q-']] },
+            { id: 'z', name: 'Z-Diode', werte: { art: 'gleich' }, kabel: [['Q+', 'R1a'], ['R1b', 'DZa'], ['R1b', 'R2a'], ['DZb', 'B4'], ['R2b', 'B2'], ['B1', 'Q-']] },
+            { id: 'transistor', name: 'Transistor', werte: { art: 'gleich' }, schalter: { S1: true }, kabel: [['Q+', 'A1'], ['A2', 'R1a'], ['R1b', 'T1c'], ['T1e', 'B5'], ['A5', 'S1a'], ['S1b', 'R2a'], ['R2b', 'T1b'], ['B1', 'Q-']] },
+            { id: 'einweg', name: 'Einweg', werte: { art: 'wechsel' }, kabel: [['Q+', 'D1a'], ['D1b', 'R1a'], ['R1b', 'Q-']] },
+            { id: 'bruecke', name: 'Brücke', werte: { art: 'wechsel' }, kabel: [['Q+', 'D1a'], ['Q-', 'D2a'], ['D1b', 'A2'], ['D2b', 'A3'], ['B2', 'D3a'], ['B3', 'D4a'], ['D3b', 'D1a'], ['D4b', 'D2a'], ['A1', 'R1a'], ['R1b', 'B1']] }
+        ],
+        aufgaben: [
+            { titel: 'LED mit Vorwiderstand', werte: { art: 'gleich', u: 12, R1: 1000, led: 'led_rot' }, get felder() { return LOESUNG[0](); },
+              text: 'Die rote LED H1 (UF etwa 1,9 V) soll an 12 V mit höchstens 20 mA leuchten. Berechne den Vorwiderstand und stelle R1 auf den nächstgrößeren Wert aus der Liste. Baue die Schaltung auf, miss die Flussspannung UF und den Strom I.' },
+            { titel: 'Transistor als Schalter', werte: { art: 'gleich', u: 12, R1: 100, R2: 1000 }, get felder() { return LOESUNG[1](); },
+              text: 'R1 ist die Last am Kollektor, R2 der Basisvorwiderstand hinter dem Schalter S1 (Vorlage „Transistor“). Miss bei geschlossenem S1 den Basisstrom IB und den Kollektorstrom IC. Öffne S1 und miss UCE. Wie groß ist UCE im durchgeschalteten Zustand?' },
+            { titel: 'Gleichrichter', werte: { art: 'wechsel', u: 24, R1: 100 }, get felder() { return LOESUNG[2](); },
+              text: 'Baue mit D1 und R1 einen Einweggleichrichter an 24 V~ und miss die Gleichspannung Ud an R1. Baue danach den Brückengleichrichter mit D1 bis D4. Miss Ud und den Gleichstrom Id. Vergleiche die Linienbilder an R1.' }
+        ]
     });
 })();

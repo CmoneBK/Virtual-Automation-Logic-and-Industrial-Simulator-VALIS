@@ -10,7 +10,7 @@
  *
  * Rechenmodell: Kabel, geschlossener Schalter und Verteilerleisten sind
  * ideale Leiter (Union-Find), Widerstände und Lampe ohmsch, Netzteil
- * ideale Quelle mit 0,5 Ω Innenwiderstand. Knotenanalyse G · U = I.
+ * ideale Quelle mit 0,5 Ω Innenwiderstand. Rechenkern: elektro-netz.js.
  * Strommessung: Das Messgerät liegt mit 0,05 Ω zwischen den Spitzen –
  * in Reihe misst es den Strom, parallel zur Quelle macht es einen
  * Kurzschluss (Sicherung löst aus). Widerstand nur spannungsfrei:
@@ -69,42 +69,9 @@
         (extra || []).forEach(e => el.push({ id: e.id, a: f(e.a), b: f(e.b), g: e.g }));
         return { f, el };
     }
-    // Knotenspannungen; quelle: { p, m, u } (ideal mit Ri) oder Stromquelle { p, m, i }
-    function loesen(N, quelle) {
-        const kn = [...new Set(N.el.flatMap(e => [e.a, e.b]).concat(quelle ? [N.f(quelle.p), N.f(quelle.m)] : []))];
-        const masse = quelle ? N.f(quelle.m) : kn[0];
-        const idx = {}; kn.filter(k => k !== masse).forEach((k, i) => { idx[k] = i; });
-        const n = Object.keys(idx).length;
-        const G = Array.from({ length: n }, () => new Float64Array(n + 1));
-        const stamp = (a, b, g) => {
-            const ia = idx[a], ib = idx[b];
-            if (ia !== undefined) G[ia][ia] += g;
-            if (ib !== undefined) G[ib][ib] += g;
-            if (ia !== undefined && ib !== undefined) { G[ia][ib] -= g; G[ib][ia] -= g; }
-        };
-        N.el.forEach(e => { if (e.a !== e.b) stamp(e.a, e.b, e.g); });
-        kn.forEach(k => { if (idx[k] !== undefined) G[idx[k]][idx[k]] += 1e-9; });   // freie Knoten
-        if (quelle) {
-            const p = N.f(quelle.p), m = N.f(quelle.m);
-            if (quelle.u != null) {
-                // Spannungsquelle mit Innenwiderstand = Norton: Strom u/Ri, Leitwert 1/Ri
-                stamp(p, m, 1 / RI);
-                if (idx[p] !== undefined) G[idx[p]][n] += quelle.u / RI;
-                if (idx[m] !== undefined) G[idx[m]][n] -= quelle.u / RI;
-            } else {
-                if (idx[p] !== undefined) G[idx[p]][n] += quelle.i;
-                if (idx[m] !== undefined) G[idx[m]][n] -= quelle.i;
-            }
-        }
-        for (let c = 0; c < n; c++) {
-            let pv = c; for (let r = c + 1; r < n; r++) if (Math.abs(G[r][c]) > Math.abs(G[pv][c])) pv = r;
-            [G[c], G[pv]] = [G[pv], G[c]];
-            const d = G[c][c] || 1e-30;
-            for (let r = 0; r < n; r++) if (r !== c) { const k = G[r][c] / d; if (k) for (let j = c; j <= n; j++) G[r][j] -= k * G[c][j]; }
-        }
-        const U = { [masse]: 0 };
-        Object.keys(idx).forEach(k => { const i = idx[k]; U[k] = G[i][n] / (G[i][i] || 1e-30); });
-        return U;
+    // Knotenspannungen gegen Q-, das Netzteil ist eine Quelle mit Innenwiderstand
+    function loesen(N, u) {
+        return window.ElNetz.gleich({ zweige: N.el, fest: [[N.f('Q-'), 0]], quellen: [{ p: N.f('Q+'), m: N.f('Q-'), u, ri: RI }] });
     }
     function messgeraetElement() {
         if (S.modus === 'A' && S.rot && S.com) return [{ id: 'AMP', a: S.rot, b: S.com, g: 1 / R_AMP }];
@@ -114,10 +81,10 @@
     function zustand() {
         const N = netz(messgeraetElement());
         const aktiv = S.an && !S.ausgeloest;
-        const U = aktiv ? loesen(N, { p: 'Q+', m: 'Q-', u: S.u }) : null;
-        const V = k => U ? (U[N.f(k)] || 0) : 0;
+        const U = aktiv ? loesen(N, S.u) : null;
+        const V = k => U ? (U.get(N.f(k)) || 0) : 0;
         const iQ = U ? (S.u - (V('Q+') - V('Q-'))) / RI : 0;
-        const strom = {}; N.el.forEach(e => { strom[e.id] = U ? ((U[e.a] || 0) - (U[e.b] || 0)) * e.g : 0; });
+        const strom = {}; N.el.forEach(e => { strom[e.id] = U ? ((U.get(e.a) || 0) - (U.get(e.b) || 0)) * e.g : 0; });
         return { N, U, V, iQ, strom };
     }
     function pruefeSicherung() {
@@ -146,8 +113,7 @@
         }
         const N = netz([]);
         if (N.f(S.rot) === N.f(S.com)) return { text: '0,0 Ω', wert: 0, einheit: 'Ω' };
-        const U = loesen(N, { p: S.rot, m: S.com, i: 0.001 });
-        const r = ((U[N.f(S.rot)] || 0) - (U[N.f(S.com)] || 0)) / 0.001;
+        const r = window.ElNetz.widerstand(N.el, N.f(S.rot), N.f(S.com));
         if (!(r < 2e6)) return { text: 'OL', wert: Infinity, einheit: 'Ω', hinweis: 'Offen: kein Stromweg zwischen den Spitzen.' };
         return { text: r >= 1000 ? fmt(r / 1000, 3) + ' kΩ' : fmt(r, 1) + ' Ω', wert: r, einheit: 'Ω' };
     }

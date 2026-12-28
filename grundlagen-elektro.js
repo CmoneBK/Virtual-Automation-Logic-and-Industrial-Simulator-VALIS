@@ -16,8 +16,13 @@
  * Kurzschluss (Sicherung löst aus). Widerstand nur spannungsfrei:
  * 1 mA in die rote Spitze, R = U / I.
  *
+ * Diese Datei enthält das Fenster und den Bereich Gleichstrom. Weitere
+ * Bereiche (Wechselstrom …) stehen in grundlagen-elektro-bereiche.js und
+ * melden sich mit GrundlagenE.bereich({ id, name, bauen, zeichnen }) an.
+ *
  * Öffnen: Lernzentrum → „Grundlagen Elektrotechnik“ oder
- * window.GrundlagenE.oeffnen(). Prüfung: pruefungen/grundlagen-elektro-pruefung.js
+ * window.GrundlagenE.oeffnen('gleich' | 'wechsel' | …).
+ * Prüfung: pruefungen/grundlagen-elektro-pruefung.js
  * ===================================================================== */
 (function () {
     'use strict';
@@ -26,7 +31,7 @@
     const R_WERTE = [10, 22, 47, 100, 150, 220, 330, 470, 1000, 2200, 4700, 10000];
     const R_LAMPE = 48;          // 12 V / 3 W
     const P_LAMPE = 3;
-    const RI = 0.5, R_AMP = 0.05, I_SICHERUNG = 2;
+    const RI = 0.5, R_AMP = 0.05, R_VOLT = 1e7, I_SICHERUNG = 2;
 
     // ---------- Brett ----------
     // Bauteile mit zwei Buchsen (a oben, b unten); Leisten: vier Buchsen, intern verbunden
@@ -75,6 +80,8 @@
     }
     function messgeraetElement() {
         if (S.modus === 'A' && S.rot && S.com) return [{ id: 'AMP', a: S.rot, b: S.com, g: 1 / R_AMP }];
+        // Innenwiderstand des Spannungsmessers: An einer offenen Buchse zeigt er 0 V
+        if (S.modus === 'V' && S.rot && S.com) return [{ id: 'VOLT', a: S.rot, b: S.com, g: 1 / R_VOLT }];
         return [];
     }
     // Zustand der Schaltung bei eingeschaltetem Netzteil
@@ -136,10 +143,10 @@
         S.aufgabe = i; S.u = a.u; Object.assign(S.r, a.r);
         zeichnen();
     }
+    function aufgabePruefen(i, werte) { return AUFGABEN[i] ? pruefeFelder(AUFGABEN[i].felder, werte) : null; }
     // Eingaben prüfen: ±3 % zum Rechenwert
-    function aufgabePruefen(i, werte) {
-        const a = AUFGABEN[i]; if (!a) return null;
-        return a.felder.map(([n, e, soll]) => {
+    function pruefeFelder(felder, werte) {
+        return felder.map(([n, e, soll]) => {
             const ist = Number(String(werte[n] == null ? '' : werte[n]).replace(',', '.'));
             return { n, e, soll, ist, ok: isFinite(ist) && Math.abs(ist - soll) <= Math.abs(soll) * 0.03 + 0.01 };
         });
@@ -160,11 +167,25 @@
     }
 
     // ---------- Oberfläche ----------
-    let fenster = null, svg = null, seite = null;
+    let fenster = null, svg = null, seite = null, tabs = null;
+    const HAUPT = {};                // id → Inhalt des Bereichs
+    const BEREICHE = [{ id: 'gleich', name: 'Gleichstrom' }];
+    let bereich = 'gleich';
+    function bereichWaehlen(id) {
+        const b = BEREICHE.find(x => x.id === id); if (!b) return;
+        bereich = id;
+        if (!HAUPT[id]) { HAUPT[id] = h('div', { class: 'ge-haupt' }, fenster); b.bauen(HAUPT[id]); }
+        for (const k in HAUPT) HAUPT[k].style.display = k === id ? '' : 'none';
+        tabs.querySelectorAll('button').forEach(k => k.classList.toggle('an', k.dataset.bereich === id));
+        fenster.classList.toggle('ge-gross', id !== 'gleich');
+        if (b.zeichnen) b.zeichnen(); else zeichnen();
+    }
     const CSS = `
     #ge-fenster{position:fixed;left:6vw;top:7vh;width:1080px;max-width:96vw;height:600px;max-height:90vh;background:#263238;color:#eceff1;border:1px solid #455a64;border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,.6);z-index:3500;display:flex;flex-direction:column;font:12px 'Segoe UI',sans-serif;resize:both;overflow:hidden}
     #ge-fenster .ge-kopf{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;background:#37474f;cursor:move;user-select:none}
     #ge-fenster .ge-kopf b{font-size:14px}
+    #ge-fenster.ge-gross{height:780px}
+    #ge-fenster .ge-tabs{display:flex;gap:4px;padding:5px 10px;background:#2f3d44;border-bottom:1px solid #455a64}
     #ge-fenster button{background:#455a64;color:#fff;border:1px solid #546e7a;border-radius:3px;padding:3px 8px;cursor:pointer;font-size:12px}
     #ge-fenster button.an{background:#00838f;border-color:#4dd0e1}
     #ge-fenster .ge-haupt{display:flex;flex:1;min-height:0}
@@ -204,7 +225,9 @@
         kopf.addEventListener('mousedown', e => { if (e.target === zu) return; zug = [e.clientX - fenster.offsetLeft, e.clientY - fenster.offsetTop]; });
         window.addEventListener('mousemove', e => { if (zug) { fenster.style.left = (e.clientX - zug[0]) + 'px'; fenster.style.top = Math.max(0, e.clientY - zug[1]) + 'px'; } });
         window.addEventListener('mouseup', () => { zug = null; });
-        const haupt = h('div', { class: 'ge-haupt' }, fenster);
+        tabs = h('div', { class: 'ge-tabs' }, fenster);
+        BEREICHE.forEach(b => { h('button', { type: 'button', 'data-bereich': b.id }, tabs, b.name).onclick = () => bereichWaehlen(b.id); });
+        const haupt = HAUPT.gleich = h('div', { class: 'ge-haupt' }, fenster);
         const brett = h('div', { class: 'ge-brett' }, haupt);
         svg = s('svg', { viewBox: '0 0 740 430', width: '100%', style: 'display:block;min-width:600px' }, brett);
         seite = h('div', { class: 'ge-seite' }, haupt);
@@ -354,17 +377,21 @@
         if (t.dataset.r) { S.r[t.dataset.r] = +t.value; pruefeSicherung(); zeichnen(); }
         if (t.hasAttribute('data-u')) { S.u = +t.value; pruefeSicherung(); zeichnen(); }
     }
-    function oeffnen() {
+    function oeffnen(id) {
         bauen();
         fenster.style.display = 'flex';
         if (!seite._an) { seite.addEventListener('click', seiteKlick); seite.addEventListener('change', seiteAendern); seite.addEventListener('input', e => { if (e.target.hasAttribute('data-u')) seiteAendern(e); }); seite._an = true; }
-        zeichnen();
+        bereichWaehlen(BEREICHE.some(b => b.id === id) ? id : bereich);
     }
     function schliessen() { if (fenster) fenster.style.display = 'none'; }
 
     window.GrundlagenE = {
         oeffnen, schliessen, vorlage, aufgabeLaden, aufgabePruefen,
         AUFGABEN, BUCHSEN,
+        // Weitere Bereiche anmelden (vor dem ersten Öffnen) und ihre Hilfen
+        bereich: b => { BEREICHE.push(b); },
+        aktiverBereich: () => bereich,
+        werk: { h, s, fmt, pruefeFelder, FARBEN, R_AMP, R_VOLT },
         // Für Prüfungen und Lektionen
         zustand: () => ({ an: S.an, ausgeloest: S.ausgeloest, u: S.u, r: Object.assign({}, S.r), kabel: S.kabel.map(k => [k.a, k.b]), schalter: S.schalter }),
         setzen: (o) => { if (o.r) Object.assign(S.r, o.r); if (o.u != null) S.u = o.u; if (o.an != null) { S.an = !!o.an; S.ausgeloest = false; } if (o.schalter != null) S.schalter = !!o.schalter; if (o.kabel) S.kabel = o.kabel.map((k, i) => ({ a: k[0], b: k[1], f: FARBEN[i % FARBEN.length] })); pruefeSicherung(); zeichnen(); },
